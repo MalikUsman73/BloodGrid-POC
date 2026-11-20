@@ -18,6 +18,11 @@ export interface NSGA3Options {
   seed: number;
   /** Probability that a child is mutated (one member swapped for an outsider). */
   mutationRate: number;
+  /**
+   * How the last front is thinned to fit the population. 'niching' is NSGA-III (reference points);
+   * 'crowding' is NSGA-II (crowding distance). Everything else is shared, so the two can be compared fairly.
+   */
+  survival?: 'niching' | 'crowding';
 }
 
 export const DEFAULT_NSGA3: NSGA3Options = {
@@ -201,6 +206,25 @@ function perpendicular(point: readonly number[], dir: readonly number[]): number
   let d = 0;
   for (let i = 0; i < dir.length; i += 1) d += (point[i] - t * dir[i]) ** 2;
   return Math.sqrt(d);
+}
+
+/** Pick `needed` members of the last front by crowding distance (NSGA-II). */
+function crowd(last: Individual[], needed: number): Individual[] {
+  const m = last[0].f.length;
+  const dist = new Map<Individual, number>(last.map((i) => [i, 0]));
+  for (let j = 0; j < m; j += 1) {
+    const sorted = last.slice().sort((a, b) => a.f[j] - b.f[j] || a.key.localeCompare(b.key));
+    const span = Math.max(1e-12, sorted[sorted.length - 1].f[j] - sorted[0].f[j]);
+    dist.set(sorted[0], Infinity);
+    dist.set(sorted[sorted.length - 1], Infinity);
+    for (let i = 1; i < sorted.length - 1; i += 1) {
+      dist.set(sorted[i], dist.get(sorted[i])! + (sorted[i + 1].f[j] - sorted[i - 1].f[j]) / span);
+    }
+  }
+  return last
+    .slice()
+    .sort((a, b) => dist.get(b)! - dist.get(a)! || a.key.localeCompare(b.key))
+    .slice(0, needed);
 }
 
 /** Pick `needed` members of the last front by reference-point niching. */
@@ -403,7 +427,11 @@ export function nsga3Front(
         if (next.length + fr.length <= popSize) {
           next.push(...fr);
         } else {
-          next.push(...niche(next, fr, popSize - next.length, refs, rand));
+          next.push(
+            ...(opt.survival === 'crowding'
+              ? crowd(fr, popSize - next.length)
+              : niche(next, fr, popSize - next.length, refs, rand)),
+          );
           break;
         }
       }
@@ -440,6 +468,17 @@ export function nsga3Front(
       objectives: evaluateTerms(ind.idx.map((i) => terms[i])),
     }));
   return { front, evaluated: seen.size, generations, converged, fellBack: false, exact: false, poolUsed: n };
+}
+
+/** NSGA-II comparator: the same search as nsga3Front with crowding distance in place of reference-point niching. */
+export function nsga2Front(
+  eligible: readonly Donor[],
+  k: number,
+  ctx: PoolContext,
+  urgency: Urgency,
+  options: Partial<NSGA3Options> = {},
+): NSGA3Search {
+  return nsga3Front(eligible, k, ctx, urgency, { ...options, survival: 'crowding' });
 }
 
 /**

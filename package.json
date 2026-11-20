@@ -14,6 +14,7 @@
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
     "test:db": "bash scripts/test-db.sh",
+    "benchmark": "tsx scripts/benchmark.ts",
     "seed:generate": "tsx scripts/generate-seed.ts"
   },
   "dependencies": {

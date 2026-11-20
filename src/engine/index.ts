@@ -8,3 +8,4 @@ export * from './selection';
 export * from './nsga3';
 export * from './baselines';
 export * from './match';
+export * from './metrics';

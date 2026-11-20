@@ -13,12 +13,13 @@ The approved proof of concept is archived on the `Approved-POC` branch.
    urgent and critical requests.
 3. **Scores whole sets** on four objectives: travel burden, donor recovery, expected fulfilment and
    type-preservation cost.
-4. **Chooses a set** by evaluating every k-subset, keeping the non-dominated ones, and picking one with a
-   weighting that depends on urgency.
+4. **Chooses a set** with NSGA-III over contact sets (exact enumeration for k = 1), keeping the
+   non-dominated sets and picking one with a weighting that depends on urgency. Exact Pareto enumeration
+   is the correctness check on pools small enough to enumerate.
 5. **Compares** the result with nearest-compatible, sequential greedy and weighted-sum selection.
 
-All donor data is synthetic. NSGA-III (the planned optimiser for realistic pool sizes) is not part of this
-module yet; the exact search is its verification baseline.
+All donor data is synthetic. An NSGA-II comparator, hypervolume and an objective correlation check are
+included for evaluation (`npm run benchmark`, results in `docs/benchmark-results.txt`).
 
 ## Running it
 
@@ -35,6 +36,8 @@ npm run dev                  # http://localhost:5173
 | `npm run e2e` | Browser test (Playwright), run against a production build |
 | `npm run lint` / `npm run typecheck` | ESLint and TypeScript |
 | `npm run build` | Typecheck and production build into `dist/` |
+| `npm run test:db` | SQL checks against a scratch Postgres (needs psql) |
+| `npm run benchmark` | NSGA-III vs NSGA-II vs exact front: hypervolume, IGD, objective correlations |
 | `npm run seed:generate` | Rewrite `supabase/seed.sql` from the seeded generator |
 
 ## Layout
