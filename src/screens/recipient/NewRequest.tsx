@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'rea
 import { useNavigate } from 'react-router-dom';
 import { RequestRefusedError, RequestRejectedError, type Patient, type Pool } from '../../data';
 import { BLOOD_GROUPS, URGENCIES, contactSetSize, screenDonors, type BloodGroup, type Urgency } from '../../engine';
+import { TesseractEngine, compareFields, extractFields, pHashOfFile, type FieldComparison } from '../../fraud';
 import { fileSize } from '../../lib/labels';
 import { useApp } from '../../state/AppContext';
 import { rememberOutcome } from '../../state/outcomes';
@@ -13,7 +14,7 @@ import { ErrorState, Loading } from '../../ui/States';
 import { useToast } from '../../ui/Toast';
 import {
   ALLOWED_FILE_TYPES, HOSPITALS, MAX_FILE_BYTES, MAX_UNITS, NO_HISTORY, findHospital, hashFile, matchConfigFor, validateRequest,
-  type DocumentInfo, type Flag, type PatientInput, type RequestErrors,
+  type DocumentInfo, type DocumentReading, type Flag, type PatientInput, type RequestErrors,
 } from '../../workflow';
 
 const LEAN: Record<Urgency, string> = {
@@ -44,6 +45,9 @@ export function NewRequest() {
   const [doc, setDoc] = useState<DocumentInfo | null>(null);
   const [units, setUnits] = useState(1);
   const [urgency, setUrgency] = useState<Urgency>('Urgent');
+  const [reading, setReading] = useState<DocumentReading | null>(null);
+  const [ocr, setOcr] = useState<'idle' | 'reading' | 'done' | 'skipped'>('idle');
+  const [ocrProgress, setOcrProgress] = useState(0);
 
   const [errors, setErrors] = useState<RequestErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -104,8 +108,43 @@ export function NewRequest() {
   async function pickFile(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0] ?? null;
     setFile(f);
+    setReading(null);
+    setOcr('idle');
     setDoc(f ? { name: f.name, type: f.type, size: f.size, hash: await hashFile(f) } : null);
     setErrors((cur) => ({ ...cur, document: undefined }));
+    if (!f) return;
+    const pHash = await pHashOfFile(f);
+    setDoc((cur) => (cur ? { ...cur, pHash } : cur));
+    // Read the document in the browser. The text never leaves the device; only the fields found are sent.
+    setOcr('reading');
+    setOcrProgress(0);
+    const result = await new TesseractEngine().recognise(f, setOcrProgress);
+    if (!result) {
+      setOcr('skipped');
+      return;
+    }
+    setReading({ fields: extractFields(result.text), confidence: Math.round(result.confidence), engine: result.engine });
+    setOcr('done');
+  }
+
+  const comparison: FieldComparison[] = useMemo(
+    () => !reading ? [] : compareFields({
+      patientName: patient.fullName, mrNumber: patient.mrNumber, doctorName, pmdcNumber: pmdc, hospitalId: rxHospital, issuedOn,
+      bloodGroup: rxGroup, unitsPrescribed: prescribed,
+    }, reading.fields, (id) => findHospital(id)?.name ?? id),
+    [reading, patient.fullName, patient.mrNumber, doctorName, pmdc, rxHospital, issuedOn, rxGroup, prescribed],
+  );
+
+  /** Copies what the document says into the prescription fields. The seeker still checks them before sending. */
+  function fillFromReading() {
+    const f = reading?.fields;
+    if (!f) return;
+    if (f.doctorName) setDoctorName(f.doctorName);
+    if (f.pmdcNumber) setPmdc(f.pmdcNumber);
+    if (f.hospitalId) setRxHospital(f.hospitalId);
+    if (f.issuedOn) setIssuedOn(f.issuedOn);
+    if (f.bloodGroup) setRxGroup(f.bloodGroup);
+    if (f.unitsPrescribed) setPrescribed(f.unitsPrescribed);
   }
 
   function input() {
@@ -113,6 +152,7 @@ export function NewRequest() {
       patient,
       units,
       urgency,
+      reading,
       prescription: {
         doctorName, pmdcNumber: pmdc, hospitalId: rxHospital, issuedOn, bloodGroup: rxGroup, unitsPrescribed: prescribed, diagnosis,
         document: doc,
@@ -135,6 +175,11 @@ export function NewRequest() {
       const result = await repo.submitRequest({ ...input(), patientId: p.id, file });
       if (result.verification === 'Unverified') {
         toast.success('Request sent as unverified: some details could not be checked, and donors will see that.');
+      }
+      if (result.verification === 'Review') {
+        toast.success('Request received. A reviewer will check it before donors are asked.');
+        navigate(`/recipient/requests/${result.id}`);
+        return;
       }
       const detail = await repo.getRequest(result.id);
       try {
@@ -268,6 +313,38 @@ export function NewRequest() {
                 />
               </Field>
               {doc && <p className="hint" style={{ marginTop: 6 }}>{doc.name} · {fileSize(doc.size)}</p>}
+              {ocr === 'reading' && (
+                <p className="hint" role="status" style={{ marginTop: 6 }}>Reading the document on this device… {Math.round(ocrProgress * 100)}%</p>
+              )}
+              {ocr === 'skipped' && (
+                <p className="hint" role="status" style={{ marginTop: 6 }}>
+                  This file could not be read automatically (PDFs are not read in the browser). It will still be checked for reuse.
+                </p>
+              )}
+              {ocr === 'done' && reading && (
+                <div className="ocr-panel" role="status" aria-label="What BloodGrid read on the document" style={{ marginTop: 12 }}>
+                  <p className="hint" style={{ margin: '0 0 8px' }}>
+                    BloodGrid read the document and compared it with what you entered.
+                    {reading.confidence < 45 ? ' The photo was hard to read, so a clearer one would help.' : ''}
+                  </p>
+                  <table className="table compact">
+                    <thead><tr><th>Field</th><th>You entered</th><th>The document says</th><th /></tr></thead>
+                    <tbody>
+                      {comparison.map((r) => (
+                        <tr key={r.field}>
+                          <td>{r.label}</td>
+                          <td>{r.typed || '—'}</td>
+                          <td>{r.read ?? 'not read'}</td>
+                          <td>{r.status === 'match' ? 'Matches' : r.status === 'mismatch' ? 'Differs' : ''}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div style={{ marginTop: 8 }}>
+                    <Button variant="secondary" onClick={fillFromReading}>Fill the prescription fields from the document</Button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="form-step" aria-labelledby="s3">
@@ -307,7 +384,7 @@ export function NewRequest() {
               <Button variant="primary" size="lg" onClick={() => void submit()} loading={busy}>
                 {busy ? 'Checking and matching' : 'Submit request'}
               </Button>
-              <span className="hint">BloodGrid checks the details first. Minor gaps go ahead marked unverified; serious problems stop the request.</span>
+              <span className="hint">BloodGrid checks the details first. Minor gaps go ahead marked unverified, unusual ones wait for a reviewer, and serious problems stop the request.</span>
             </div>
           </div>
         </section>

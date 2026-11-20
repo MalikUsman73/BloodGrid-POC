@@ -4,6 +4,10 @@ import { AuthError, type AuthService, type Profile, type Role, type SignUpInput,
 const KEY = 'bloodgrid.demo-accounts.v1';
 const SESSION = 'bloodgrid.demo-session.v1';
 
+/** The demo reviewer. Reviewer accounts are never created by sign-up; in the database one is set up by the project owner. */
+export const DEMO_REVIEWER = { email: 'reviewer@bloodgrid.demo', password: 'ReviewDemo1!' };
+const REVIEWER_ID = 'demo-reviewer';
+
 interface Account {
   id: string;
   email: string;
@@ -41,8 +45,14 @@ export class LocalAuth implements AuthService {
         repo.registerDonor(a.id, { group: a.donor.bloodGroup, sector: a.donor.sector, lastDonation: a.donor.lastDonation });
       }
     }
+    repo.registerReviewer(REVIEWER_ID);
     const sessionId = this.storage?.getItem(SESSION);
-    repo.setUser(this.accounts.find((a) => a.id === sessionId)?.id ?? null);
+    repo.setUser(this.find(sessionId)?.id ?? null);
+  }
+
+  private find(id: string | null | undefined): Account | undefined {
+    if (id === REVIEWER_ID) return { id: REVIEWER_ID, email: DEMO_REVIEWER.email, role: 'reviewer', fullName: 'Demo reviewer', passwordHash: '' };
+    return this.accounts.find((a) => a.id === id);
   }
 
   private save() {
@@ -74,8 +84,7 @@ export class LocalAuth implements AuthService {
   }
 
   async current() {
-    const id = this.storage?.getItem(SESSION);
-    const a = this.accounts.find((x) => x.id === id);
+    const a = this.find(this.storage?.getItem(SESSION));
     return a ? this.profile(a) : null;
   }
 
@@ -104,6 +113,9 @@ export class LocalAuth implements AuthService {
   }
 
   async signIn(email: string, password: string): Promise<Profile> {
+    if (email.trim().toLowerCase() === DEMO_REVIEWER.email && password === DEMO_REVIEWER.password) {
+      return this.start(this.find(REVIEWER_ID) as Account);
+    }
     const a = this.accounts.find((x) => x.email === email.trim().toLowerCase());
     if (!a || a.passwordHash !== (await hash(password))) {
       throw new AuthError('invalid-credentials', 'That email and password do not match an account.');

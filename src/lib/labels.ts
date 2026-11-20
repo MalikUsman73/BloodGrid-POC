@@ -65,6 +65,7 @@ export function donorStateTone(state: string): RequestTone {
 export const VERIFICATION_LABEL: Record<string, string> = {
   Verified: 'Checks passed',
   Unverified: 'Unverified: some details could not be checked',
+  Review: 'Under review',
 };
 
 export function verificationTone(v: string): RequestTone {

@@ -6,7 +6,11 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('22222222-2222-2222-2222-222222222222', 'o@example.com', '{"role":"recipient","full_name":"Other Recipient"}'),
   ('33333333-3333-3333-3333-333333333333', 'd@example.com', '{"role":"donor","full_name":"Dana Donor","blood_group":"A+","sector":"G-8"}'),
   ('55555555-5555-5555-5555-555555555555', 'e@example.com', '{"role":"donor","full_name":"Eli Donor","blood_group":"A+","sector":"G-8"}'),
-  ('66666666-6666-6666-6666-666666666666', 'f@example.com', '{"role":"donor","full_name":"Fay Donor","blood_group":"A+","sector":"G-8"}');
+  ('66666666-6666-6666-6666-666666666666', 'f@example.com', '{"role":"donor","full_name":"Fay Donor","blood_group":"A+","sector":"G-8"}'),
+  ('77777777-7777-7777-7777-777777777777', 'q@example.com', '{"role":"recipient","full_name":"Quinn Recipient"}'),
+  ('88888888-8888-8888-8888-888888888888', 'v@example.com', '{"role":"recipient","full_name":"Val Reviewer"}');
+-- Reviewer accounts are made by the project owner, never by sign-up.
+update public.profiles set role = 'reviewer' where id = '88888888-8888-8888-8888-888888888888';
 -- Blood bank accounts are not part of this iteration, so signing up as one is refused.
 do $$ begin
   begin
@@ -23,18 +27,30 @@ end $$;
 \set DN '33333333-3333-3333-3333-333333333333'
 \set EN '55555555-5555-5555-5555-555555555555'
 \set FN '66666666-6666-6666-6666-666666666666'
+\set Q '77777777-7777-7777-7777-777777777777'
+\set V '88888888-8888-8888-8888-888888888888'
 \set H1 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
 \set H2 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 
 -- Uploads the file the way the app does, then submits the request. Runs as the caller.
-create function pg_temp.mk(p_patient uuid, p_units int, p_urgency text, p_group text, p_hash text, p_pmdc text default '10234-P')
-returns jsonb language plpgsql as $$
+create function pg_temp.mk(p_patient uuid, p_units int, p_urgency text, p_group text, p_hash text, p_pmdc text default '10234-P',
+                           p_reading jsonb default null, p_phash text default null, p_confirm boolean default true)
+returns jsonb language plpgsql security definer as $$
+declare v_reading jsonb := coalesce(p_reading, jsonb_build_object('confidence', 90, 'engine', 'test', 'fields', jsonb_build_object(
+    'bloodGroup', p_group, 'unitsPrescribed', p_units, 'pmdcNumber', p_pmdc, 'issuedOn', current_date::text)));
 begin
   insert into storage.objects (bucket_id, name) values ('prescriptions', auth.uid()::text || '/' || p_hash || '.pdf') on conflict do nothing;
-  return public.submit_request(jsonb_build_object('patient_id', p_patient, 'units', p_units, 'urgency', p_urgency, 'prescription', jsonb_build_object(
+  -- What the Edge Function writes after reading the stored file.
+  if p_confirm then
+    insert into public.prescription_uploads (path, owner_id, sha256, phash)
+    values (auth.uid()::text || '/' || p_hash || '.pdf', auth.uid(), p_hash, case when p_phash is null then null else ('x' || p_phash)::bit(64) end)
+    on conflict do nothing;
+  end if;
+  return public.submit_request(jsonb_build_object('patient_id', p_patient, 'units', p_units, 'urgency', p_urgency, 'reading', v_reading,
+    'prescription', jsonb_build_object(
     'doctor_name','Dr. Sana Malik','pmdc_number',p_pmdc,'hospital_id','H-CGH','issued_on', current_date::text,'blood_group',p_group,
     'units_prescribed',p_units,'diagnosis','Anaemia','file_path', auth.uid()::text || '/' || p_hash || '.pdf','file_name','rx.pdf',
-    'file_type','application/pdf','file_size',1200,'file_hash', p_hash)));
+    'file_type','application/pdf','file_size',1200,'file_hash', p_hash, 'phash', p_phash)));
 end $$;
 
 -- ---------- recipient: patient and verified request ----------
@@ -275,6 +291,126 @@ do $$ begin
   assert (select count(*) from public.donors where held_by = (select id from public.blood_requests where status = 'Cancelled' limit 1)) = 0, 'cancel released donors';
 end $$;
 
+-- ---------- risk score, OCR cross-check, look-alike files, review ----------
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+select (public.save_patient('{"full_name":"Quinn Pat","mr_number":"CGH-9101","hospital_id":"H-CGH","blood_group":"A+","birth_year":1980}')).id as q1 \gset
+select (public.save_patient('{"full_name":"Quinn Pat Two","mr_number":"CGH-9102","hospital_id":"H-CGH","blood_group":"A+","birth_year":1981}')).id as q2 \gset
+select (public.save_patient('{"full_name":"Quinn Pat Three","mr_number":"CGH-9103","hospital_id":"H-CGH","blood_group":"A+","birth_year":1982}')).id as q3 \gset
+select (public.save_patient('{"full_name":"Quinn Pat Four","mr_number":"CGH-9104","hospital_id":"H-CGH","blood_group":"A+","birth_year":1983}')).id as q4 \gset
+
+-- A clean request with a perceptual hash is verified and stores both hashes and the reading.
+select pg_temp.mk(:'q1', 1, 'Urgent', 'A+', repeat('2', 64), '10234-P', null, 'f0f0f0f0f0f0f0f0') as qres1 \gset
+select (:'qres1'::jsonb ->> 'verification') = 'Verified' as ok \gset
+\if :ok \echo clean request with phash verified \else \echo FAIL expected Verified :qres1 \quit \endif
+reset role;
+do $$ begin
+  assert (select hash_source from public.prescriptions where file_hash = repeat('2', 64)) = 'server', 'server hash used';
+  assert (select phash::text from public.prescriptions where file_hash = repeat('2', 64)) = '1111000011110000111100001111000011110000111100001111000011110000', 'phash stored';
+  assert (select reading -> 'fields' ->> 'bloodGroup' from public.prescriptions where file_hash = repeat('2', 64)) = 'A+', 'reading stored';
+end $$;
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+select public.cancel_request((:'qres1'::jsonb ->> 'id')::uuid);
+
+-- A file that is not byte-identical but looks the same (2 bits apart) is refused as a look-alike, wherever it comes from.
+reset role;
+select set_config('request.jwt.claim.sub', :'R', false);
+set role authenticated;
+select (public.save_patient('{"full_name":"Lookalike Pat","mr_number":"CGH-9201","hospital_id":"H-CGH","blood_group":"A+","birth_year":1990}')).id as l1 \gset
+do $$ begin
+  begin
+    perform pg_temp.mk((select id from public.patients where mr_number = 'CGH-9201'), 1, 'Urgent', 'A+', repeat('3', 64), '10234-P', null, 'f0f0f0f0f0f0f0f3');
+    assert false, 'look-alike accepted';
+  exception when sqlstate 'P0001' then assert sqlerrm like 'refused:%document-lookalike%', sqlerrm; end;
+  -- Unrelated pictures are not look-alikes.
+  perform pg_temp.mk((select id from public.patients where mr_number = 'CGH-9201'), 1, 'Urgent', 'A+', repeat('4', 64), '10234-P', null, '0f0f0f0f0f0f0f0f');
+end $$;
+select public.cancel_request((select id from public.blood_requests where requester_id = :'R' order by created_at desc limit 1));
+reset role;
+-- The refusal message never says which blood group another account recorded.
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+
+-- One typed value the document contradicts (40) goes ahead as Unverified and is flagged with the reason.
+select pg_temp.mk(:'q2', 1, 'Urgent', 'A+', repeat('5', 64), '10234-P', jsonb_build_object('confidence', 88, 'engine', 'test', 'fields',
+  jsonb_build_object('bloodGroup', 'B+', 'unitsPrescribed', 1, 'pmdcNumber', '10234-P', 'issuedOn', current_date::text))) as qres2 \gset
+select (:'qres2'::jsonb ->> 'verification') = 'Unverified' and (:'qres2'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-mismatch' as ok \gset
+\if :ok \echo one mismatch is unverified \else \echo FAIL expected Unverified with ocr-mismatch :qres2 \quit \endif
+select public.cancel_request((:'qres2'::jsonb ->> 'id')::uuid);
+
+-- A poor read is not fraud: it is noted (20, under the unverified line) and asks for a clearer file.
+select pg_temp.mk(:'q3', 1, 'Urgent', 'A+', repeat('6', 64), '10234-P', jsonb_build_object('confidence', 20, 'engine', 'test', 'fields', '{}'::jsonb)) as qres3 \gset
+select (:'qres3'::jsonb ->> 'verification') = 'Verified' and (:'qres3'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-unread' as ok \gset
+\if :ok \echo poor read asks for a clearer file \else \echo FAIL expected ocr-unread :qres3 \quit \endif
+select public.cancel_request((:'qres3'::jsonb ->> 'id')::uuid);
+
+-- No server confirmation of the hash: it still goes ahead, but only as Unverified.
+select pg_temp.mk(:'q4', 1, 'Urgent', 'A+', repeat('7', 63) || '1', '10234-P', null, null, false) as qres4 \gset
+select (:'qres4'::jsonb ->> 'verification') = 'Unverified' and (:'qres4'::jsonb -> 'flags' -> 0 ->> 'code') = 'hash-unconfirmed' as ok \gset
+\if :ok \echo unconfirmed hash is unverified \else \echo FAIL expected hash-unconfirmed :qres4 \quit \endif
+select public.cancel_request((:'qres4'::jsonb ->> 'id')::uuid);
+reset role;
+\echo risk score checks ok
+
+-- Several signals together (unregistered doctor 30 + contradicted units 40 = 70) hold the request for review.
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+select (public.save_patient('{"full_name":"Review Pat","mr_number":"CGH-9301","hospital_id":"H-CGH","blood_group":"A+","birth_year":1975}')).id as rv1 \gset
+select pg_temp.mk(:'rv1', 1, 'Urgent', 'A+', repeat('8', 64), '99999-Z', jsonb_build_object('confidence', 88, 'engine', 'test', 'fields',
+  jsonb_build_object('bloodGroup', 'A+', 'unitsPrescribed', 3, 'pmdcNumber', '99999-Z', 'issuedOn', current_date::text))) as rres \gset
+select (:'rres'::jsonb ->> 'verification') as rver, (:'rres'::jsonb ->> 'id') as rid, (:'rres'::jsonb ->> 'risk_score')::int as rscore \gset
+\if `test ":rver" = "Review" && test :rscore -ge 60 && echo 1 || echo 0` \echo high score is held for review \else \echo FAIL expected Review :rres \quit \endif
+-- Donors are not contacted while it waits.
+select set_config('t.rid', :'rid', false) as _ \gset
+do $$ begin
+  begin
+    perform public.record_round(current_setting('t.rid')::uuid, '[]', '{}'); assert false;
+  exception when sqlstate 'P0001' then assert sqlerrm = 'in_review', sqlerrm; end;
+  begin perform public.list_review_cases(); assert false, 'recipient read the queue';
+  exception when sqlstate 'P0001' then assert sqlerrm = 'not_allowed', sqlerrm; end;
+end $$;
+reset role;
+do $$ begin
+  assert (select review_status from public.blood_requests where id = (select id from public.blood_requests where verification = 'Review' limit 1)) = 'Open', 'review status open';
+  assert (select count(*) from public.review_cases where status = 'Open' and source = 'Automatic') = 1, 'one automatic case';
+end $$;
+
+-- The reviewer sees the case and decides. A note is required, and a case is decided once.
+select set_config('request.jwt.claim.sub', :'V', false);
+set role authenticated;
+select id as rcase from public.list_review_cases() where status = 'Open' and source = 'Automatic' \gset
+select set_config('t.rcase', :'rcase', false) as _ \gset
+do $$ declare j jsonb; begin
+  j := public.get_review_case(current_setting('t.rcase')::uuid);
+  assert j -> 'patient' ->> 'full_name' = 'Review Pat', 'reviewer sees the patient';
+  assert j -> 'prescription' ->> 'pmdc_number' = '99999-Z', 'reviewer sees the prescription';
+  assert (j -> 'prescription' -> 'reading' -> 'fields' ->> 'unitsPrescribed') = '3', 'reviewer sees the reading';
+  begin perform public.decide_review(current_setting('t.rcase')::uuid, 'Clear', 'ok'); assert false;
+  exception when sqlstate 'P0001' then assert sqlerrm = 'invalid_note', sqlerrm; end;
+  begin perform public.decide_review(current_setting('t.rcase')::uuid, 'Bogus', 'a long enough note'); assert false;
+  exception when sqlstate 'P0001' then assert sqlerrm = 'invalid_outcome', sqlerrm; end;
+  perform public.decide_review(current_setting('t.rcase')::uuid, 'Clear', 'Called the ward; details are right.');
+  begin perform public.decide_review(current_setting('t.rcase')::uuid, 'Refuse', 'changed my mind now'); assert false;
+  exception when sqlstate 'P0001' then assert sqlerrm = 'already_decided', sqlerrm; end;
+end $$;
+reset role;
+do $$ begin
+  assert (select verification from public.blood_requests where review_status = 'Cleared') = 'Verified', 'cleared request is verified';
+end $$;
+-- Once cleared, the seeker can start matching.
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+select string_agg(id::text, ',') as qpick from (
+  select id from public.donor_pool() where public.is_compatible('A+', blood_group) and available and held_by is null
+     and last_donation_date <= current_date - 90 and public.sector_km(sector_id, 'G-8') <= 15 and contacts_30 < 3
+     and code like 'D-0%' order by contacts_30 desc, code desc limit 1) s \gset
+select public.record_round(:'rid', jsonb_build_array(jsonb_build_object('donor_id', :'qpick', 'rank', 1, 'p', 0.5, 'cost', 0)),
+  '{"algorithm":"nsga3","engine_version":"t","pool_hash":"x","pool_size":300,"eligible_size":40,"front_size":3,"evaluated":100,"objectives":{"travel":1,"recovery":100,"fulfilment":0.8,"preservation":0}}') as qst \gset
+select public.cancel_request(:'rid'::uuid);
+reset role;
+\echo review path ok
+
 -- ---------- donor reports ----------
 -- The other recipient asks the two donors with accounts, one on each request.
 select donor_id as dn_donor from public.donor_accounts where user_id = :'DN' \gset
@@ -312,17 +448,36 @@ select count(*) as open6 from public.blood_requests where id = :'req6' and statu
 select count(*) as flagged1 from public.profiles where id = :'O' and flagged \gset
 \if :flagged1 \echo FAIL one report flagged the account \quit \else \echo one report does not flag the account \endif
 
--- A second, different donor reporting fraud flags the account and closes its open requests.
+-- A second, different donor reporting fraud does not flag the account: it opens review cases and puts the open requests under review.
 select set_config('request.jwt.claim.sub', :'EN', false);
 set role authenticated;
 select public.report_request(jsonb_build_object('request_id', :'req7', 'kind', 'Suspected fraud', 'note', 'The details did not match the ward.'));
 reset role;
 do $$ begin
-  assert (select flagged from public.profiles where id = '22222222-2222-2222-2222-222222222222'), 'account flagged';
-  assert (select count(*) from public.blood_requests where requester_id = '22222222-2222-2222-2222-222222222222' and status in ('Awaiting response','Unfilled')) = 0, 'open requests closed';
-  assert (select held_by from public.donors d join public.donor_accounts a on a.donor_id = d.id where a.user_id = '33333333-3333-3333-3333-333333333333') is null, 'donor released';
+  assert not (select flagged from public.profiles where id = '22222222-2222-2222-2222-222222222222'), 'reports alone do not flag';
+  assert (select count(*) from public.review_cases where source = 'Donor report' and status = 'Open') = 2, 'two cases opened';
+  assert (select count(*) from public.blood_requests where requester_id = '22222222-2222-2222-2222-222222222222' and verification = 'Review') = 2, 'requests under review';
 end $$;
-\echo fraud reports flag the account ok
+\echo fraud reports open review cases ok
+
+-- The reviewer sees the reports, clears one request and confirms fraud on the other; that flags the account and closes the request.
+select set_config('request.jwt.claim.sub', :'V', false);
+set role authenticated;
+select id as c6 from public.list_review_cases() where request_id = :'req6'::uuid \gset
+select id as c7 from public.list_review_cases() where request_id = :'req7'::uuid \gset
+select set_config('t.c6', :'c6', false) as _, set_config('t.c7', :'c7', false) as __ \gset
+do $$ begin
+  assert jsonb_array_length(public.get_review_case(current_setting('t.c6')::uuid) -> 'reports') >= 1, 'reviewer sees the report';
+  perform public.decide_review(current_setting('t.c6')::uuid, 'Clear', 'Asked the hospital; the request is genuine.');
+  perform public.decide_review(current_setting('t.c7')::uuid, 'Fraud', 'Two donors and the ward disagree with the details.');
+end $$;
+reset role;
+do $$ begin
+  assert (select flagged from public.profiles where id = '22222222-2222-2222-2222-222222222222'), 'confirmed fraud flags the account';
+  assert (select status from public.blood_requests where requester_id = '22222222-2222-2222-2222-222222222222' and review_status = 'Refused') = 'Cancelled', 'refused request closed';
+  assert (select held_by from public.donors d join public.donor_accounts a on a.donor_id = d.id where a.user_id = '55555555-5555-5555-5555-555555555555') is null, 'donor released';
+end $$;
+\echo reviewer decisions ok
 
 -- The next request from the flagged account is refused.
 select set_config('request.jwt.claim.sub', :'O', false);

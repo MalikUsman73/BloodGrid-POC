@@ -1,7 +1,8 @@
 import { canPreempt, contactSetSize, isCompatible, type BloodGroup, type Donor, type Urgency } from '../engine';
+import { NEAR_DUPLICATE_BITS, compareFields, hammingHex, isPHash, type TypedFields } from '../fraud';
 import {
   CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
-  responseDeadline, validatePatient, validateRequest,
+  responseDeadline, riskScore, validatePatient, validateRequest,
   type Flag, type PatientInput, type RequestHistory,
 } from '../workflow';
 import { daysSince } from './dates';
@@ -25,6 +26,11 @@ import {
   type RequestDetail,
   type RequestRow,
   type RequestStatus,
+  type ReviewCase,
+  type ReviewDetail,
+  type ReviewOutcome,
+  type ReviewSource,
+  type ReviewStatus,
   type RoundInput,
   type SubmitResult,
   type Verification,
@@ -75,10 +81,24 @@ interface LocalRequest {
   verification: Verification;
   flags: Flag[];
   round: number;
+  riskScore: number;
   prescription: PrescriptionRecord;
   fileUrl: string | null;
   rows: LocalRow[];
   audit: AuditRow | null;
+}
+
+interface LocalCase {
+  id: string;
+  requestId: string;
+  source: ReviewSource;
+  status: ReviewStatus;
+  reason: string;
+  createdAt: string;
+  decidedAt: string | null;
+  note: string | null;
+  /** What the request was before the case put it under review, restored if the case is cleared. */
+  before: Verification;
 }
 
 interface LocalReport {
@@ -117,6 +137,8 @@ export class LocalRepository implements Repository {
   private requests: LocalRequest[] = [];
   private patients: LocalPatient[] = [];
   private reports: LocalReport[] = [];
+  private cases: LocalCase[] = [];
+  private reviewers = new Set<string>();
   private accounts = new Map<string, string>(); // user id -> donor code
   private flagged = new Set<string>();
   private user: string | null = null;
@@ -168,11 +190,21 @@ export class LocalRepository implements Repository {
     return code;
   }
 
+  /** Marks an account as a reviewer. Reviewer accounts are created by the project, never by sign-up. */
+  registerReviewer(userId: string) {
+    this.reviewers.add(userId);
+  }
+
   // ---------- roles ----------
 
-  private role(): 'donor' | 'recipient' | null {
+  private role(): 'donor' | 'recipient' | 'reviewer' | null {
     if (!this.user) return null;
+    if (this.reviewers.has(this.user)) return 'reviewer';
     return this.accounts.has(this.user) ? 'donor' : 'recipient';
+  }
+
+  private requireReviewer() {
+    if (this.role() !== 'reviewer') throw new Error('Only reviewer accounts can do this.');
   }
 
   private requireRecipient(): string {
@@ -277,7 +309,8 @@ export class LocalRepository implements Repository {
     return {
       id: r.id, code: r.code, recipientGroup: r.recipientGroup, units: r.units, urgency: r.urgency, sector: r.sector, k: r.k,
       status: r.status, createdAt: r.createdAt, patientId: r.patientId, patientName: patient?.fullName ?? '', hospitalId: r.hospitalId,
-      verification: r.verification, flags: r.flags, round: r.round,
+      verification: r.verification, flags: r.flags, round: r.round, riskScore: r.riskScore,
+      review: this.cases.filter((c) => c.requestId === r.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.status ?? null,
     };
   }
 
@@ -313,9 +346,14 @@ export class LocalRepository implements Repository {
     return toPatient(p);
   }
 
-  private history(me: string, patient: LocalPatient, hash: string): RequestHistory {
+  private history(me: string, patient: LocalPatient, hash: string, pHash: string | null): RequestHistory {
     const now = this.clock();
     return {
+      nearDuplicateUses: pHash
+        ? this.requests.filter((r) =>
+            r.prescription.fileHash !== hash && r.prescription.pHash !== null && hammingHex(r.prescription.pHash, pHash) <= NEAR_DUPLICATE_BITS
+            && (r.requesterId !== me || r.patientId !== patient.id)).length
+        : 0,
       // A follow-up by the same account for the same patient is not reuse.
       documentUses: this.requests.filter((r) => r.prescription.fileHash === hash && (r.requesterId !== me || r.patientId !== patient.id)).length,
       patientGroups: this.patients
@@ -336,8 +374,9 @@ export class LocalRepository implements Repository {
     if (!input.file || !doc || (await hashFile(input.file)) !== doc.hash || input.file.size !== doc.size) {
       throw new RequestRejectedError({ document: 'The attached file does not match its details. Attach it again.' });
     }
-    const request = { patient, prescription: input.prescription, units: input.units, urgency: input.urgency };
-    const history = this.history(me, patient, doc.hash);
+    const pHash = isPHash(doc.pHash) ? doc.pHash : null;
+    const request = { patient, prescription: input.prescription, units: input.units, urgency: input.urgency, reading: input.reading ?? null };
+    const history = this.history(me, patient, doc.hash, pHash);
     const now = new Date(this.clock());
     const errors = validateRequest(request, history, now);
     if (Object.keys(errors).length > 0) throw new RequestRejectedError(errors);
@@ -366,10 +405,12 @@ export class LocalRepository implements Repository {
       verification: decision,
       flags,
       round: 0,
+      riskScore: riskScore(flags),
       prescription: {
         doctorName: rx.doctorName.trim(), pmdcNumber: rx.pmdcNumber.trim().toUpperCase(), hospitalId: rx.hospitalId,
         issuedOn: rx.issuedOn, bloodGroup: rx.bloodGroup as BloodGroup, unitsPrescribed: rx.unitsPrescribed,
         diagnosis: rx.diagnosis.trim(), fileName: doc.name, fileType: doc.type, fileSize: doc.size, fileHash: doc.hash,
+        pHash, reading: input.reading ?? null,
       },
       fileUrl: typeof URL.createObjectURL === 'function' ? URL.createObjectURL(input.file) : null,
       rows: [],
@@ -377,6 +418,13 @@ export class LocalRepository implements Repository {
     };
     this.seq += 1;
     this.requests.unshift(r);
+    if (decision === 'Review') {
+      this.cases.unshift({
+        id: this.nextId('rc'), requestId: id, source: 'Automatic', status: 'Open', createdAt: this.iso(), decidedAt: null, note: null,
+        reason: flags.filter((f) => (f.weight ?? 0) > 0).sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0)).slice(0, 2).map((f) => f.message).join(' '),
+        before: 'Unverified',
+      });
+    }
     return { id, verification: decision, flags };
   }
 
@@ -384,6 +432,7 @@ export class LocalRepository implements Repository {
     this.sweep();
     this.requireRecipient();
     const r = this.ownRequest(input.requestId);
+    if (r.verification === 'Review') throw new Error('This request is waiting for a review before donors are contacted.');
     if (!(r.status === 'Unfilled' || (r.status === 'Awaiting response' && r.round === 0))) {
       throw new Error('This request is not ready for another round.');
     }
@@ -578,12 +627,19 @@ export class LocalRepository implements Repository {
     }
     this.reports.unshift({ id: this.nextId('rp'), requestId: r.id, raiserId: this.user as string, kind: input.kind, note, createdAt: this.iso() });
 
-    // Several different donors reporting fraud or payment demands against one account flags it.
+    // Reports never flag an account by themselves. Several different donors reporting fraud or payment
+    // demands against one account open a review case and put the request under review; a reviewer decides.
     const mine = this.requests.filter((x) => x.requesterId === r.requesterId).map((x) => x.id);
     const reporters = new Set(this.reports.filter((d) => FRAUD_KINDS.includes(d.kind) && mine.includes(d.requestId)).map((d) => d.raiserId));
     if (reporters.size >= FRAUD_REPORT_LIMIT) {
-      this.flagged.add(r.requesterId);
-      for (const open of this.requests.filter((x) => x.requesterId === r.requesterId && OPEN.includes(x.status))) this.closeRequest(open);
+      for (const x of this.requests.filter((q) => q.requesterId === r.requesterId && OPEN.includes(q.status) && q.verification !== 'Review')) {
+        if (this.cases.some((c) => c.requestId === x.id && c.status === 'Open')) continue;
+        this.cases.unshift({
+          id: this.nextId('rc'), requestId: x.id, source: 'Donor report', status: 'Open', createdAt: this.iso(), decidedAt: null, note: null,
+          reason: `${reporters.size} different donors reported this account for fraud or payment demands.`, before: x.verification,
+        });
+        x.verification = 'Review';
+      }
     }
   }
 
@@ -597,6 +653,72 @@ export class LocalRepository implements Repository {
   async prescriptionUrl(requestId: string): Promise<string | null> {
     const r = this.requests.find((x) => x.id === requestId && x.requesterId === this.user);
     return r?.fileUrl ?? null;
+  }
+
+  // ---------- reviewer ----------
+
+  private toCase(c: LocalCase): ReviewCase {
+    const r = this.requests.find((x) => x.id === c.requestId) as LocalRequest;
+    return {
+      id: c.id, requestId: c.requestId, requestCode: r.code, source: c.source, status: c.status, riskScore: r.riskScore, reason: c.reason,
+      urgency: r.urgency, createdAt: c.createdAt, decidedAt: c.decidedAt, note: c.note,
+    };
+  }
+
+  async listReviewCases(): Promise<ReviewCase[]> {
+    this.sweep();
+    this.requireReviewer();
+    return this.cases.map((c) => this.toCase(c));
+  }
+
+  async getReviewCase(id: string): Promise<ReviewDetail | null> {
+    this.sweep();
+    this.requireReviewer();
+    const c = this.cases.find((x) => x.id === id);
+    if (!c) return null;
+    const r = this.requests.find((x) => x.id === c.requestId) as LocalRequest;
+    const patient = this.patients.find((p) => p.id === r.patientId) as LocalPatient;
+    const rx = r.prescription;
+    const typed: TypedFields = {
+      patientName: patient.fullName, mrNumber: patient.mrNumber, doctorName: rx.doctorName, pmdcNumber: rx.pmdcNumber,
+      hospitalId: rx.hospitalId, issuedOn: rx.issuedOn, bloodGroup: rx.bloodGroup, unitsPrescribed: rx.unitsPrescribed,
+    };
+    const theirs = this.requests.filter((x) => x.requesterId === r.requesterId);
+    return {
+      ...this.toCase(c),
+      flags: r.flags,
+      patient: { fullName: patient.fullName, mrNumber: patient.mrNumber, hospitalId: patient.hospitalId, bloodGroup: patient.bloodGroup, birthYear: patient.birthYear },
+      prescription: rx,
+      comparison: rx.reading ? compareFields(typed, rx.reading.fields, (h) => findHospital(h)?.name ?? h) : [],
+      reports: this.reports.filter((d) => d.requestId === r.id).map((d) => ({ kind: d.kind, note: d.note, createdAt: d.createdAt })),
+      accountHistory: {
+        requests: theirs.length,
+        refused: this.cases.filter((x) => x.status === 'Refused' && theirs.some((t) => t.id === x.requestId)).length,
+        flagged: this.flagged.has(r.requesterId),
+      },
+      fileUrl: r.fileUrl,
+    };
+  }
+
+  async decideReview(id: string, outcome: ReviewOutcome, note: string) {
+    this.sweep();
+    this.requireReviewer();
+    const c = this.cases.find((x) => x.id === id);
+    if (!c) throw new Error('Case not found.');
+    if (c.status !== 'Open') throw new Error('This case has already been decided.');
+    const text = note.trim();
+    if (text.length < 5 || text.length > 500) throw new Error('Write a note of 5 to 500 characters for the record.');
+    const r = this.requests.find((x) => x.id === c.requestId) as LocalRequest;
+    if (outcome === 'Clear') {
+      c.status = 'Cleared';
+      r.verification = c.source === 'Automatic' ? 'Verified' : c.before;
+    } else {
+      c.status = 'Refused';
+      this.closeRequest(r);
+      if (outcome === 'Fraud') this.flagged.add(r.requesterId);
+    }
+    c.decidedAt = this.iso();
+    c.note = text;
   }
 
   async confirmDonation(requestDonorId: string, outcome: 'Donated' | 'No show', thanks = '') {

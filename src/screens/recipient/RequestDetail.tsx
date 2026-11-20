@@ -144,7 +144,8 @@ export function RequestDetail() {
   for (const r of detail.donors) picked[r.donor.sector] = (picked[r.donor.sector] ?? 0) + 1;
   const accepted = detail.donors.filter((d) => d.state === 'Accepted' || d.state === 'Donated').length;
   const toConfirm = detail.status === 'Confirmed' ? detail.donors.filter((d) => d.state === 'Accepted') : [];
-  const firstRound = detail.status === 'Awaiting response' && detail.round === 0;
+  const underReview = detail.verification === 'Review' && detail.status !== 'Cancelled';
+  const firstRound = detail.status === 'Awaiting response' && detail.round === 0 && !underReview;
   const wider = detail.status === 'Unfilled' && canEscalate(detail.urgency, detail.round);
   const radius = matchConfigFor({ urgency: detail.urgency, round: Math.max(1, detail.round) }).radiusKm;
   const nextRadius = matchConfigFor({ urgency: detail.urgency, round: detail.round + 1 }).radiusKm;
@@ -174,6 +175,22 @@ export function RequestDetail() {
       />
 
       <div className="stack-sm" style={{ marginBottom: 20 }}>
+        {underReview && detail.round === 0 && (
+          <Alert tone="warn" title="Waiting for a review">
+            BloodGrid&apos;s checks found things a person should look at, so no donor has been asked yet. A reviewer will clear or refuse the
+            request. You will see it here as soon as they decide.
+          </Alert>
+        )}
+        {underReview && detail.round > 0 && (
+          <Alert tone="warn" title="Under review">
+            Donors reported this request, so a reviewer is checking it. Donors can see it is under review.
+          </Alert>
+        )}
+        {detail.review === 'Refused' && (
+          <Alert tone="bad" title="A reviewer refused this request">
+            The request was closed after review. If you think this is a mistake, contact the BloodGrid team with the request number {detail.code}.
+          </Alert>
+        )}
         {detail.verification === 'Unverified' && detail.status !== 'Cancelled' && (
           <Alert tone="warn" title="Unverified request">
             BloodGrid could not check every detail, so donors see this request marked unverified. They can still choose to help.
@@ -349,6 +366,7 @@ function Documents({ detail, onOpen, opening }: { detail: Detail; onOpen: () => 
     <div className="card-body stack">
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
         <Badge tone={verificationTone(detail.verification)}>{VERIFICATION_LABEL[detail.verification] ?? detail.verification}</Badge>
+        <span className="hint">Risk score {detail.riskScore}</span>
       </div>
       <dl className="kv">
         <dt>Doctor</dt><dd>{rx.doctorName} · PMDC {rx.pmdcNumber}{doctor ? '' : ' (not in the register)'}</dd>
@@ -371,7 +389,7 @@ function Documents({ detail, onOpen, opening }: { detail: Detail; onOpen: () => 
             {detail.flags.map((f) => (
               <li key={f.code}>
                 <span>{f.message}</span>
-                <Badge tone={severityTone(f.severity)}>{f.severity}</Badge>
+                <Badge tone={severityTone(f.severity)}>{f.severity}{f.weight ? ` · ${f.weight}` : ''}</Badge>
               </li>
             ))}
           </ul>

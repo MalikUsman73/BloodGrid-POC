@@ -1,5 +1,6 @@
 import type { BloodGroup, Donor, ObjectiveValues, Urgency } from '../engine';
-import type { Flag, PatientInput, PrescriptionInput } from '../workflow';
+import type { FieldComparison } from '../fraud';
+import type { DocumentReading, Flag, PatientInput, PrescriptionInput } from '../workflow';
 
 export type DataSource = 'supabase' | 'local';
 /**
@@ -12,9 +13,12 @@ export type RequestStatus = 'Awaiting response' | 'Confirmed' | 'Unfilled' | 'Ca
  * No show: confirmed by the seeker after the donor was due.
  */
 export type DonorState = 'Sent' | 'Accepted' | 'Declined' | 'Stood Down' | 'Expired' | 'Reassigned' | 'Donated' | 'No show';
-/** Unverified: the request went ahead, but BloodGrid's checks found something minor, and donors are told. */
-export type Verification = 'Verified' | 'Unverified';
-/** What a donor can report about a request. Several donors reporting fraud or payment demands flags the account. */
+/**
+ * Unverified: the request went ahead, but BloodGrid's checks found something minor, and donors are told.
+ * Review: held for a reviewer, and donors are not contacted until it is cleared.
+ */
+export type Verification = 'Verified' | 'Unverified' | 'Review';
+/** What a donor can report about a request. Reports open a review case; a reviewer decides whether the account is flagged. */
 export const REPORT_KINDS = ['Asked for payment', 'Suspected fraud', 'Wrong details', 'Other'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
 
@@ -46,6 +50,10 @@ export interface PrescriptionRecord {
   fileType: string;
   fileSize: number;
   fileHash: string;
+  /** Perceptual hash of an image file, used to find look-alike uploads. */
+  pHash: string | null;
+  /** What OCR read from the document when it was attached, if it could be read. */
+  reading: DocumentReading | null;
 }
 
 export interface RequestRow {
@@ -66,6 +74,10 @@ export interface RequestRow {
   flags: Flag[];
   /** Matching rounds run so far. Zero until the first round. */
   round: number;
+  /** Sum of the weights of the flags found when the request was submitted. */
+  riskScore: number;
+  /** State of the review case for this request, if one was opened. */
+  review: ReviewStatus | null;
 }
 
 export interface RequestDonorRow {
@@ -148,6 +160,8 @@ export interface DonorOffer {
 export interface NewRequestInput {
   patientId: string;
   prescription: PrescriptionInput;
+  /** OCR result for the file. Advisory: the browser produced it. */
+  reading?: DocumentReading | null;
   /** The prescription file. Its hash must match prescription.document.hash. */
   file: Blob | null;
   units: number;
@@ -164,6 +178,41 @@ export interface RoundInput {
   requestId: string;
   donors: { donorId: string; rank: number; p: number; cost: number }[];
   audit: Omit<AuditRow, 'objectives'> & { poolHash: string; objectives: ObjectiveValues | null };
+}
+
+export type ReviewStatus = 'Open' | 'Cleared' | 'Refused';
+/** Why a case was opened: the risk score put it there, or donors reported the request. */
+export type ReviewSource = 'Automatic' | 'Donor report';
+/** A reviewer's decision. Fraud refuses the request and flags the requester's account. */
+export type ReviewOutcome = 'Clear' | 'Refuse' | 'Fraud';
+
+export interface ReviewCase {
+  id: string;
+  requestId: string;
+  requestCode: string;
+  source: ReviewSource;
+  status: ReviewStatus;
+  riskScore: number;
+  /** One line on why the case exists. */
+  reason: string;
+  urgency: Urgency;
+  createdAt: string;
+  decidedAt: string | null;
+  note: string | null;
+}
+
+/** Everything a reviewer needs on one case. Only reviewers can read it. */
+export interface ReviewDetail extends ReviewCase {
+  flags: Flag[];
+  patient: Pick<Patient, 'fullName' | 'mrNumber' | 'hospitalId' | 'bloodGroup' | 'birthYear'>;
+  prescription: PrescriptionRecord;
+  /** Typed against read, field by field. Empty when the document was not read. */
+  comparison: FieldComparison[];
+  /** Donor reports on this request. The donor is never named. */
+  reports: { kind: ReportKind; note: string; createdAt: string }[];
+  /** The same account's other requests, as counts. */
+  accountHistory: { requests: number; refused: number; flagged: boolean };
+  fileUrl: string | null;
 }
 
 /**
@@ -205,6 +254,13 @@ export interface Repository {
   myReports(): Promise<Report[]>;
   /** Prescription file of the caller's own request, for them to view again. */
   prescriptionUrl(requestId: string): Promise<string | null>;
+
+  // Reviewer
+  /** Open and decided cases, newest first. Reviewer accounts only. */
+  listReviewCases(): Promise<ReviewCase[]>;
+  getReviewCase(id: string): Promise<ReviewDetail | null>;
+  /** Clears a case (the request goes ahead), refuses it, or refuses it and flags the account. */
+  decideReview(id: string, outcome: ReviewOutcome, note: string): Promise<void>;
 }
 
 /** A request that failed the checks. Field errors use the same keys as validateRequest. */

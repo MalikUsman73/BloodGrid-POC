@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BURST_LIMIT, NO_HISTORY, decide, detectFlags, validateRequest, type RequestInput,
+  BURST_LIMIT, NO_HISTORY, decide, detectFlags, riskScore, validateRequest, weightOf, type Flag, type RequestInput,
 } from '../src/workflow';
 
 const NOW = new Date('2026-10-19T09:00:00Z');
 const HASH = 'a'.repeat(64);
 
-function input(overrides: { patient?: Partial<RequestInput['patient']>; prescription?: Partial<RequestInput['prescription']>; units?: number; urgency?: RequestInput['urgency'] } = {}): RequestInput {
+const GOOD_READING = { fields: { bloodGroup: 'A+', unitsPrescribed: 2, pmdcNumber: '10234-P', issuedOn: '2026-10-18' }, confidence: 90, engine: 'test' } as const;
+
+function input(overrides: { patient?: Partial<RequestInput['patient']>; prescription?: Partial<RequestInput['prescription']>; units?: number; urgency?: RequestInput['urgency']; reading?: RequestInput['reading'] } = {}): RequestInput {
   return {
+    reading: overrides.reading === undefined ? { ...GOOD_READING, fields: { ...GOOD_READING.fields } } as RequestInput['reading'] : overrides.reading,
     units: overrides.units ?? 2,
     urgency: overrides.urgency ?? 'Urgent',
     patient: { fullName: 'Ali Raza', mrNumber: 'CGH-2026-0042', hospitalId: 'H-CGH', bloodGroup: 'A+', birthYear: 1980, ...overrides.patient },
@@ -73,7 +76,7 @@ describe('request validation', () => {
 });
 
 describe('fraud and misuse flags', () => {
-  it('raises nothing for a clean request from a registered doctor', () => {
+  it('raises nothing for a clean request from a registered doctor whose document agrees', () => {
     expect(detectFlags(input(), NO_HISTORY, NOW)).toEqual([]);
   });
 
@@ -82,54 +85,120 @@ describe('fraud and misuse flags', () => {
     expect(flags).toEqual([expect.objectContaining({ code: 'document-reused', severity: 'high' })]);
   });
 
-  it('flags a record number seen with another blood group', () => {
+  it('flags a look-alike file, one that is not byte-identical but looks the same, as high severity', () => {
+    const flags = detectFlags(input(), { ...NO_HISTORY, nearDuplicateUses: 1 }, NOW);
+    expect(flags).toEqual([expect.objectContaining({ code: 'document-lookalike', severity: 'high' })]);
+  });
+
+  it('flags a record number seen with another blood group without saying which group', () => {
     const flags = detectFlags(input(), { ...NO_HISTORY, patientGroups: ['A+', 'O-'] }, NOW);
     expect(flags.map((f) => f.code)).toEqual(['patient-group-conflict']);
-    expect(flags[0].message).toContain('O-');
+    expect(flags[0].message).not.toMatch(/O-|A\+/);
   });
 
   it('flags a burst of requests, a flagged account, an old prescription and an unknown doctor', () => {
     const flags = detectFlags(
-      input({ prescription: { issuedOn: '2026-10-05', pmdcNumber: '99999-Z' } }),
+      input({ prescription: { issuedOn: '2026-10-05', pmdcNumber: '99999-Z' }, reading: { fields: {}, confidence: 90, engine: 'test' } }),
       { ...NO_HISTORY, requestsLast24h: BURST_LIMIT, accountFlagged: true },
       NOW,
     );
-    expect(flags.map((f) => f.code).sort()).toEqual(['account-flagged', 'request-burst', 'stale-prescription', 'unregistered-doctor']);
+    expect(flags.map((f) => f.code).sort()).toEqual(['account-flagged', 'ocr-unread', 'request-burst', 'stale-prescription', 'unregistered-doctor']);
   });
 
   it('notes a doctor registered elsewhere and a prescription from another hospital', () => {
-    const flags = detectFlags(input({ prescription: { pmdcNumber: '31455-F', hospitalId: 'H-FMC' } }), NO_HISTORY, NOW);
+    const base = { doctorName: 'Dr. Ayesha Khan', pmdcNumber: '31455-F' };
+    const read = { ...GOOD_READING, fields: { ...GOOD_READING.fields, pmdcNumber: '31455-F' } } as RequestInput['reading'];
+    const flags = detectFlags(input({ prescription: { ...base, hospitalId: 'H-FMC' }, reading: read }), NO_HISTORY, NOW);
     expect(flags.map((f) => f.code).sort()).toEqual(['hospital-mismatch']);
-    const elsewhere = detectFlags(input({ prescription: { pmdcNumber: '31455-F' } }), NO_HISTORY, NOW);
+    const elsewhere = detectFlags(input({ prescription: base, reading: read }), NO_HISTORY, NOW);
     expect(elsewhere.map((f) => [f.code, f.severity])).toEqual([['doctor-elsewhere', 'low']]);
   });
 
+  it('flags a PMDC number that belongs to a different doctor than the name entered', () => {
+    const flags = detectFlags(input({ prescription: { doctorName: 'Dr. Totally Different' } }), NO_HISTORY, NOW);
+    expect(flags.map((f) => f.code)).toEqual(['doctor-name-mismatch']);
+    // A small slip in spelling is forgiven.
+    expect(detectFlags(input({ prescription: { doctorName: 'Dr Sana Malick' } }), NO_HISTORY, NOW)).toEqual([]);
+  });
+
   it('notes many units on a routine request', () => {
-    const flags = detectFlags(input({ units: 3, urgency: 'Routine', prescription: { unitsPrescribed: 4 } }), NO_HISTORY, NOW);
+    const flags = detectFlags(
+      input({ units: 3, urgency: 'Routine', prescription: { unitsPrescribed: 4 }, reading: { ...GOOD_READING, fields: { ...GOOD_READING.fields, unitsPrescribed: 4 } } as RequestInput['reading'] }),
+      NO_HISTORY, NOW,
+    );
     expect(flags.map((f) => f.code)).toEqual(['many-units']);
   });
 });
 
-describe('verification decision', () => {
-  const medium = (code: 'stale-prescription' | 'request-burst' | 'unregistered-doctor') => ({ code, severity: 'medium' as const, message: '' });
+describe('document cross-check', () => {
+  const withFields = (fields: Record<string, unknown>, confidence = 90) => ({ fields, confidence, engine: 'test' }) as RequestInput['reading'];
 
-  it('verifies a request with no flags or only low ones', () => {
-    expect(decide([])).toBe('Verified');
-    expect(decide([{ code: 'many-units', severity: 'low', message: '' }])).toBe('Verified');
+  it('flags each scored field the document contradicts, with both values in the reason', () => {
+    const flags = detectFlags(
+      input({ reading: withFields({ bloodGroup: 'B+', unitsPrescribed: 3, pmdcNumber: '10234-P', issuedOn: '2026-10-18' }) }),
+      NO_HISTORY, NOW,
+    );
+    expect(flags.map((f) => f.code)).toEqual(['ocr-mismatch', 'ocr-mismatch']);
+    expect(flags[0].message).toMatch(/Blood group.*A\+.*B\+/);
+    expect(flags[1].message).toMatch(/Units.*2.*3/);
   });
 
-  it('lets a request with one or two medium flags go ahead as unverified, so a legitimate odd detail is not refused', () => {
-    expect(decide([medium('stale-prescription')])).toBe('Unverified');
-    expect(decide([medium('stale-prescription'), medium('request-burst')])).toBe('Unverified');
+  it('treats a poor read as a request for a clearer photo, never as a mismatch', () => {
+    const flags = detectFlags(input({ reading: withFields({ bloodGroup: 'B+' }, 20) }), NO_HISTORY, NOW);
+    expect(flags.map((f) => f.code)).toEqual(['ocr-unread']);
+    expect(decide(flags)).toBe('Verified');
+  });
+
+  it('treats three unread scored fields the same way', () => {
+    const flags = detectFlags(input({ reading: withFields({ bloodGroup: 'B+' }) }), NO_HISTORY, NOW);
+    expect(flags.map((f) => f.code)).toEqual(['ocr-unread']);
+  });
+
+  it('does not penalise a field the document simply does not show', () => {
+    const flags = detectFlags(input({ reading: withFields({ bloodGroup: 'A+', unitsPrescribed: 2, issuedOn: '2026-10-18' }) }), NO_HISTORY, NOW);
+    expect(flags).toEqual([]);
+  });
+
+  it('notes, lightly, that a document was not read at all', () => {
+    const flags = detectFlags(input({ reading: null }), NO_HISTORY, NOW);
+    expect(flags.map((f) => f.code)).toEqual(['ocr-skipped']);
+    expect(decide(flags)).toBe('Verified');
+  });
+});
+
+describe('risk score and decision', () => {
+  const flag = (code: Flag['code'], severity: Flag['severity'] = 'medium'): Flag => ({ code, severity, message: '' });
+
+  it('weights each signal, falling back to its severity for a code with no weight of its own', () => {
+    expect(weightOf(flag('document-reused', 'high'))).toBe(100);
+    expect(weightOf(flag('ocr-mismatch'))).toBe(40);
+    expect(weightOf({ ...flag('ocr-mismatch'), weight: 7 })).toBe(7);
+    expect(riskScore([flag('ocr-mismatch'), flag('request-burst')])).toBe(65);
+  });
+
+  it('verifies a request with no flags or only light ones', () => {
+    expect(decide([])).toBe('Verified');
+    expect(decide([flag('many-units', 'low')])).toBe('Verified');
+    expect(decide([flag('stale-prescription')])).toBe('Verified');
+  });
+
+  it('lets one or two moderate signals go ahead as unverified, so a legitimate odd detail is not refused', () => {
+    expect(decide([flag('request-burst')])).toBe('Unverified');
+    expect(decide([flag('request-burst'), flag('stale-prescription')])).toBe('Unverified');
+  });
+
+  it('holds a request for review once the score reaches 60', () => {
+    expect(decide([flag('ocr-mismatch'), flag('unregistered-doctor')])).toBe('Review');
+    expect(decide([flag('ocr-mismatch'), flag('request-burst')])).toBe('Review');
   });
 
   it('refuses a request with a serious flag', () => {
-    for (const code of ['document-reused', 'patient-group-conflict', 'account-flagged'] as const) {
-      expect(decide([{ code, severity: 'high', message: '' }])).toBe('Rejected');
+    for (const code of ['document-reused', 'document-lookalike', 'patient-group-conflict', 'account-flagged'] as const) {
+      expect(decide([flag(code, 'high')])).toBe('Rejected');
     }
   });
 
-  it('refuses a request that collects several medium flags', () => {
-    expect(decide([medium('stale-prescription'), medium('request-burst'), medium('unregistered-doctor')])).toBe('Rejected');
+  it('refuses a request whose moderate signals add up to 100', () => {
+    expect(decide([flag('ocr-mismatch'), flag('ocr-mismatch'), flag('unregistered-doctor')])).toBe('Rejected');
   });
 });

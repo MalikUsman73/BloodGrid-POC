@@ -1,6 +1,6 @@
 # Prescription fraud detection: review and plan
 
-Status: proposal, 2026-11-20. Nothing here is built yet.
+Status: 2026-11-20. Steps A, B and C are built on branch `ccp1-final-prep` (section 10 lists what was built, the choices made and what is not yet deployed). Step D is deliberately left for later; section 11 explains how it would work.
 
 ## 1. Verdict
 
@@ -136,3 +136,66 @@ This covers duplicate reuse, which is the most likely abuse, and costs nothing i
 2. Which engine, if B: browser-only, cloud OCR, or a vision model? This sets cost and privacy handling.
 3. Reviewer role: a blood bank account, an admin account, or the team for the demo?
 4. Should donor reports flag an account automatically, as today, or open a review case?
+
+## 10. What was built (steps A, B, C)
+
+Choices made, so the team can change them:
+
+- OCR runs in the browser with Tesseract.js, so the document never leaves the device for reading. The result is advisory: a modified browser could send anything, so the server records it and checks it against the typed values but never treats it as proof. A low-confidence read is asked to be retaken, never treated as fraud.
+- Reviewer: a separate `reviewer` role, created by the project owner in SQL and never by sign-up. The local demo account is `reviewer@bloodgrid.demo` / `ReviewDemo1!`. A blood-bank account could take the role later.
+- Donor reports open a review case instead of flagging the account. A reviewer chooses Clear, Refuse (closes the request) or Fraud (closes it and flags the account).
+- Synthetic documents only. No real patient data is used anywhere.
+
+Creating a reviewer on the hosted project: sign up a normal account, then in the SQL editor run `update public.profiles set role = 'reviewer' where id = (select id from auth.users where email = '<their email>');`. Check the account is not a donor first, since a donor has a linked pool entry.
+
+Built:
+
+- Fingerprints: SHA-256 plus a 64-bit perceptual hash (`src/fraud/phash.ts`). An Edge Function (`supabase/functions/process-prescription`) recomputes both from the stored file. Without it the server falls back to the browser's hash and raises a medium flag, `hash-unconfirmed`, so a demo still works.
+- Reading and comparing: `src/fraud/extract.ts` and `compare.ts` pull eight fields from the text and compare them with what was typed.
+- Score: each flag has a weight. Under 25 is Verified, 25 to 59 Unverified (the request proceeds), 60 to 99 Review (held for a person), 100 or more or any high flag is Rejected. Every flag carries a plain-language reason shown to the seeker.
+- Patient-record conflicts no longer reveal another account's blood group.
+- Evaluation: `npm run evaluate:fraud` writes `docs/fraud-evaluation-results.txt`.
+
+Evaluation findings (synthetic data, so indicative only):
+
+- A clean read matches the typed values on every field, and a changed blood group, unit count, PMDC number or date is caught every time.
+- OCR noise is the real risk. With simulated errors at 2% of characters, 11% of honest requests would see a mismatch; at 5%, 29%. This is why a mismatch is shown to the seeker to correct and why only combined signals send a request to review. Real Tesseract could not be run in the build sandbox (its language data was blocked), so these figures test the parser, not the engine. Re-run on real scans once there is consent for samples.
+- The look-alike threshold was tuned from a sweep. At 6 bits, 11% of different pages looked alike, which would wrongly refuse honest requests. At 3 bits it is about 1%, with recall on re-saved copies around 87%. The threshold is 3. Sparse text pages carry little detail, so real photographs should do better, but this is not proven.
+- Because a look-alike is a high flag and is refused, the 3-bit setting favours not wrongly refusing a genuine patient. Moving look-alikes to Review rather than Rejected is a reasonable alternative if the team prefers.
+
+Not done: the Edge Function has been written but not deployed or run; server-side OCR; a browser test of the reviewer screens (reviewer logic is covered by unit tests and SQL checks).
+
+## 11. Later items: how they would work
+
+These were left out of this iteration. This section describes how each could be done. What is not checked is stated plainly.
+
+### 11.1 PMDC register lookup
+
+What is known: the Pakistan Medical and Dental Council publishes a public search on its website (pmdc.pk) where a doctor can be found by registration number, full name or father's name. No API, bulk download or data-sharing arrangement for developers was found.
+
+What was not verified: whether the site restricts automated queries (CAPTCHA, terms of use), the exact registration-number format across all categories, and the layout of a result. These should be checked by a person on the live site.
+
+Procedure options, in order of recommendation:
+
+1. Reviewer lookup now. When a request reaches Review, the reviewer screen shows the PMDC number and doctor name; the reviewer searches the public register by hand and records the result. No scraping, no legal exposure, and it fits the volume of an FYP.
+2. Official access later. Write to the PMDC IT or registrar office asking for read access or a periodic export of registered doctors (number, name, status, category), explaining the purpose and the data safeguards. The answer decides whether an API, a file or nothing is possible.
+3. Do not scrape the site. It may breach the site's terms, can break without warning, and a wrong "not found" would unfairly flag a real doctor.
+
+When data is available: load it into the `doctors` table with a last-checked date; a number that is missing, suspended or held under a different name raises a flag; a stale entry falls back to Unverified rather than refusing anyone.
+
+### 11.2 Hospital confirmation callbacks
+
+Procedure: for a request that reaches Review, the hospital's blood-bank desk is asked to confirm that the patient, record number, units and prescription exist. Two ways to do it:
+
+1. Phone: the reviewer calls a number taken from the hospital's own public site or from the registry the team maintains (never a number printed on the prescription), asks the desk to confirm, and records who confirmed and when.
+2. Confirmation link: send the hospital desk a one-time link that shows only the request reference and units, with Confirm and Deny buttons. This needs the hospital to agree to take part.
+
+Needs: an agreement with each hospital, a named contact, and a minimum-data rule (share only what is needed to confirm). Patient details are health data, so ask for the hospital's own policy and the university's ethics guidance before any real use. For the demo, a stand-in contact can show the flow with synthetic data.
+
+### 11.3 Image-edit forensics
+
+Methods: error-level analysis (re-save and see which regions compress differently), checks for inconsistent fonts or noise patterns, and reading file metadata for editing software. Use them only to raise a flag for a reviewer, never to refuse alone, because a phone photo, a screenshot or a compressed scan can look edited. Expect many false alarms on honest photos, so measure on a labelled set first. This is a research task and worth doing only after real samples exist.
+
+### 11.4 Tuning on real data
+
+Needs real, consented prescriptions and outcomes (which requests turned out genuine and which were fraud). With them: measure OCR accuracy per field on real photos, re-tune the flag weights and the Review line, and check the false-positive rate on genuine requests. Until then the weights are reasoned estimates. Legal and ethics needs: informed consent, anonymisation, storage limits and approval from the supervisor or ethics board, since the documents are health records.

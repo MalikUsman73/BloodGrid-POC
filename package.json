@@ -15,13 +15,15 @@
     "e2e": "playwright test",
     "test:db": "bash scripts/test-db.sh",
     "benchmark": "tsx scripts/benchmark.ts",
+    "evaluate:fraud": "tsx scripts/evaluate-fraud.ts",
     "seed:generate": "tsx scripts/generate-seed.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.45.4",
     "react": "18.3.1",
     "react-dom": "18.3.1",
-    "react-router-dom": "6.26.2"
+    "react-router-dom": "6.26.2",
+    "tesseract.js": "5.1.1"
   },
   "devDependencies": {
     "@eslint/js": "9.12.0",

@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { LocalAuth } from '../src/auth/localAuth';
+import { DEMO_REVIEWER, LocalAuth } from '../src/auth/localAuth';
 import { DonorUnavailableError, RequestRefusedError, RequestRejectedError } from '../src/data';
 import { LocalRepository } from '../src/data/localRepository';
 import { DEFAULT_CONFIG, runMatch, type BloodGroup, type ObjectiveValues, type Urgency } from '../src/engine';
-import { hashFile, matchConfigFor, type PatientInput } from '../src/workflow';
+import { hashFile, matchConfigFor, type DocumentReading, type PatientInput } from '../src/workflow';
 
 /**
  * The whole request pipeline on the in-memory backend: patient record and prescription, the system's
@@ -45,18 +45,25 @@ async function patient(overrides: Partial<PatientInput> = {}) {
   return repo.savePatient({ fullName: 'Ali Raza', mrNumber: `CGH-${1000 + mr}`, hospitalId: 'H-CGH', bloodGroup: 'A+', birthYear: 1980, ...overrides });
 }
 
-async function submit(opts: { patientId: string; group?: BloodGroup; units?: number; urgency?: Urgency; file?: Blob; pmdc?: string; issuedOn?: string }) {
+async function submit(opts: { patientId: string; group?: BloodGroup; units?: number; urgency?: Urgency; file?: Blob; pmdc?: string; issuedOn?: string; reading?: DocumentReading | null; pHash?: string }) {
   const file = opts.file ?? new Blob([`rx ${Math.random()}`], { type: 'application/pdf' });
   const units = opts.units ?? 1;
+  const issuedOn = opts.issuedOn ?? today();
+  const group = opts.group ?? 'A+';
+  // By default the document says exactly what was typed, as a clean scan would.
+  const reading: DocumentReading | null = opts.reading !== undefined ? opts.reading : {
+    engine: 'test', confidence: 90, fields: { bloodGroup: group, unitsPrescribed: units, pmdcNumber: opts.pmdc ?? '10234-P', issuedOn },
+  };
   return repo.submitRequest({
     patientId: opts.patientId,
     file,
     units,
     urgency: opts.urgency ?? 'Urgent',
+    reading,
     prescription: {
       doctorName: 'Dr. Sana Malik', pmdcNumber: opts.pmdc ?? '10234-P', hospitalId: 'H-CGH', issuedOn: opts.issuedOn ?? today(),
       bloodGroup: opts.group ?? 'A+', unitsPrescribed: units, diagnosis: 'Anaemia',
-      document: { name: 'rx.pdf', type: 'application/pdf', size: file.size, hash: await hashFile(file) },
+      document: { name: 'rx.pdf', type: 'application/pdf', size: file.size, hash: await hashFile(file), pHash: opts.pHash ?? null },
     },
   });
 }
@@ -168,11 +175,20 @@ describe('verification rules on submission', () => {
     await expect(submit({ patientId: (await patient()).id, file, urgency: 'Critical' })).rejects.toBeInstanceOf(RequestRefusedError);
   });
 
-  it('refuses a request that collects several medium warnings at once', async () => {
+  it('holds a request that collects several moderate warnings for review, and asks no donor until it is cleared', async () => {
     for (let i = 0; i < 3; i += 1) await submit({ patientId: (await patient()).id });
     const stale = new Date(now - 20 * 24 * HOUR).toISOString().slice(0, 10);
     // Burst of requests, an old prescription and an unknown doctor together.
-    await expect(submit({ patientId: (await patient()).id, issuedOn: stale, pmdc: '99999-Z' })).rejects.toBeInstanceOf(RequestRefusedError);
+    const r = await submit({ patientId: (await patient()).id, issuedOn: stale, pmdc: '99999-Z' });
+    expect(r.verification).toBe('Review');
+    expect((await repo.listRequests()).find((x) => x.id === r.id)).toMatchObject({ verification: 'Review', review: 'Open' });
+    await expect(round(r.id)).rejects.toThrow(/review/);
+  });
+
+  it('refuses a request whose warnings add up to 100', async () => {
+    const stale = new Date(now - 20 * 24 * HOUR).toISOString().slice(0, 10);
+    const lying = { engine: 'test', confidence: 90, fields: { bloodGroup: 'B+' as BloodGroup, unitsPrescribed: 3, pmdcNumber: '99999-Z', issuedOn: stale } };
+    await expect(submit({ patientId: (await patient()).id, issuedOn: stale, pmdc: '99999-Z', reading: lying })).rejects.toBeInstanceOf(RequestRefusedError);
   });
 
   it('marks a burst of requests as unverified when it is the only warning', async () => {
@@ -419,7 +435,7 @@ describe('scam reports from donors', () => {
     expect(next.flags.map((f) => f.code)).not.toContain('account-flagged');
   });
 
-  it('two different donors reporting fraud flag the account, close its open requests and refuse its next ones', async () => {
+  it('two different donors reporting fraud open review cases instead of flagging the account', async () => {
     await donorAccount('d@example.com');
     await auth.signOut();
     await auth.signUp({ role: 'donor', email: 'e@example.com', password: 'secret123', fullName: 'Eli Donor', donor: { bloodGroup: 'A+', sector: 'G-8' } });
@@ -430,10 +446,32 @@ describe('scam reports from donors', () => {
     const r2 = await submit({ patientId: (await patient()).id });
     await askDonor(r2.id, 'D-1002');
     await asDonor('d@example.com', () => repo.reportRequest({ requestId: r.id, kind: 'Asked for payment', note: 'They asked me for money.' }));
-    expect((await repo.getRequest(r.id))!.status).toBe('Awaiting response');
+    expect((await repo.getRequest(r.id))!.verification).toBe('Verified');
     await asDonor('e@example.com', () => repo.reportRequest({ requestId: r2.id, kind: 'Suspected fraud', note: 'The details did not match.' }));
-    expect((await repo.getRequest(r.id))!.status).toBe('Cancelled');
-    expect((await repo.getRequest(r2.id))!.status).toBe('Cancelled');
+    // Nothing is closed and nobody is flagged: both requests wait for a person.
+    expect((await repo.getRequest(r.id))).toMatchObject({ status: 'Awaiting response', verification: 'Review', review: 'Open' });
+    expect((await repo.getRequest(r2.id))).toMatchObject({ status: 'Awaiting response', verification: 'Review', review: 'Open' });
+    const next = await submit({ patientId: (await patient()).id });
+    expect(next.flags.map((f) => f.code)).not.toContain('account-flagged');
+
+    // The reviewer sees both with the donors' reports, clears one, and confirms fraud on the other.
+    await auth.signOut();
+    await auth.signIn(DEMO_REVIEWER.email, DEMO_REVIEWER.password);
+    const cases = await repo.listReviewCases();
+    expect(cases.filter((c) => c.source === 'Donor report' && c.status === 'Open')).toHaveLength(2);
+    const c1 = cases.find((c) => c.requestId === r.id)!;
+    const c2 = cases.find((c) => c.requestId === r2.id)!;
+    const detail = await repo.getReviewCase(c1.id);
+    expect(detail!.reports).toEqual([expect.objectContaining({ kind: 'Asked for payment' })]);
+    await expect(repo.decideReview(c1.id, 'Clear', 'ok')).rejects.toThrow(/note/);
+    await repo.decideReview(c1.id, 'Clear', 'Rang the hospital; the request is genuine.');
+    await repo.decideReview(c2.id, 'Fraud', 'The ward has no such patient.');
+    await expect(repo.decideReview(c2.id, 'Clear', 'Changed my mind later.')).rejects.toThrow(/already/);
+
+    await auth.signOut();
+    await auth.signIn('r@example.com', 'secret123');
+    expect((await repo.getRequest(r.id))).toMatchObject({ verification: 'Verified', review: 'Cleared', status: 'Awaiting response' });
+    expect((await repo.getRequest(r2.id))).toMatchObject({ status: 'Cancelled', review: 'Refused' });
     const error = await submit({ patientId: (await patient()).id }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(RequestRefusedError);
     expect((error as RequestRefusedError).flags.map((f) => f.code)).toContain('account-flagged');
@@ -445,5 +483,63 @@ describe('scam reports from donors', () => {
     await askDonor(r.id, 'D-1001');
     await asDonor('d@example.com', () => repo.reportRequest({ requestId: r.id, kind: 'Wrong details', note: 'The hospital was wrong.' }));
     expect((await repo.getRequest(r.id))!.status).toBe('Awaiting response');
+  });
+});
+
+describe('document fingerprints and review', () => {
+  it('refuses a look-alike file: not byte-identical, but its picture hash is within a few bits', async () => {
+    await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0' });
+    const error = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RequestRefusedError);
+    expect((error as RequestRefusedError).flags.map((f) => f.code)).toContain('document-lookalike');
+    // An unrelated picture is fine.
+    const ok = await submit({ patientId: (await patient()).id, pHash: '0f0f0f0f0f0f0f0f' });
+    expect(ok.flags.map((f) => f.code)).not.toContain('document-lookalike');
+  });
+
+  it('does not count the same account re-using its own file for the same patient as a look-alike', async () => {
+    const p = await patient();
+    const first = await submit({ patientId: p.id, pHash: 'aaaaaaaaaaaaaaaa' });
+    await repo.cancelRequest(first.id);
+    const again = await submit({ patientId: p.id, pHash: 'aaaaaaaaaaaaaaab' });
+    expect(again.flags.map((f) => f.code)).not.toContain('document-lookalike');
+  });
+
+  it('puts a contradicted document in front of a reviewer with typed and read side by side', async () => {
+    const bad = { engine: 'test', confidence: 90, fields: { bloodGroup: 'A+' as BloodGroup, unitsPrescribed: 3, pmdcNumber: '99999-Z', issuedOn: today() } };
+    const r = await submit({ patientId: (await patient()).id, issuedOn: today(), pmdc: '99999-Z', reading: bad });
+    expect(r.verification).toBe('Review');
+    await auth.signOut();
+    await auth.signIn(DEMO_REVIEWER.email, DEMO_REVIEWER.password);
+    const [c] = await repo.listReviewCases();
+    const detail = (await repo.getReviewCase(c.id))!;
+    expect(detail.comparison.find((x) => x.field === 'unitsPrescribed')).toMatchObject({ status: 'mismatch', typed: '1', read: '3' });
+    expect(detail.comparison.find((x) => x.field === 'bloodGroup')?.status).toBe('match');
+    expect(detail.patient.fullName).toBe('Ali Raza');
+    await repo.decideReview(c.id, 'Clear', 'Called the ward and the units are one.');
+    await auth.signOut();
+    await auth.signIn('r@example.com', 'secret123');
+    const cleared = await repo.getRequest(r.id);
+    expect(cleared).toMatchObject({ verification: 'Verified', review: 'Cleared' });
+    // Once cleared, donors can be asked.
+    expect((await round(r.id)).status).toBe('Awaiting response');
+  });
+
+  it('keeps reviewer screens away from recipients, and recipients away from the queue', async () => {
+    await expect(repo.listReviewCases()).rejects.toThrow(/reviewer/);
+    await expect(repo.getReviewCase('rc-1')).rejects.toThrow(/reviewer/);
+    await expect(repo.decideReview('rc-1', 'Clear', 'A note long enough')).rejects.toThrow(/reviewer/);
+    await auth.signOut();
+    await auth.signIn(DEMO_REVIEWER.email, DEMO_REVIEWER.password);
+    await expect(repo.listPatients()).rejects.toThrow(/recipient/);
+  });
+
+  it('says nothing about which blood group another account recorded', async () => {
+    await patient({ mrNumber: 'CGH-777', bloodGroup: 'O+' });
+    await auth.signOut();
+    await auth.signUp({ role: 'recipient', email: 'y@example.com', password: 'secret123', fullName: 'Third Person' });
+    const p = await repo.savePatient({ fullName: 'Ali Raza', mrNumber: 'CGH-777', hospitalId: 'H-CGH', bloodGroup: 'A+', birthYear: 1980 });
+    const error = (await submit({ patientId: p.id }).catch((e: unknown) => e)) as RequestRefusedError;
+    expect(error.flags.map((f) => f.message).join(' ')).not.toMatch(/O\+/);
   });
 });

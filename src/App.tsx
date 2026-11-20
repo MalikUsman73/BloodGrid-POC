@@ -4,6 +4,8 @@ import type { Role } from './auth/types';
 import { Home as DonorHome } from './screens/donor/Home';
 import { History as DonorHistory } from './screens/donor/History';
 import { Profile as DonorProfile } from './screens/donor/Profile';
+import { Case as ReviewCaseScreen } from './screens/reviewer/Case';
+import { Queue as ReviewQueue } from './screens/reviewer/Queue';
 import { BankSoon } from './screens/public/BankSoon';
 import { Landing } from './screens/public/Landing';
 import { Login } from './screens/public/Login';
@@ -33,6 +35,8 @@ const RECIPIENT_NAV: NavItem[] = [
   { to: '/recipient/patients', label: 'Patients', icon: IconUsers },
   { to: '/recipient/how-it-works', label: 'How it works', icon: IconBook },
 ];
+
+const REVIEWER_NAV: NavItem[] = [{ to: '/reviewer', label: 'Review queue', icon: IconList, end: true }];
 
 /** Keeps each area to the role that owns it. The database enforces the same rule; this only routes. */
 function RequireRole({ role }: { role: Role }) {
@@ -74,6 +78,13 @@ export default function App() {
                   <Route path="requests/:id" element={<RequestDetail />} />
                   <Route path="patients" element={<Patients />} />
                   <Route path="how-it-works" element={<HowItWorks />} />
+                </Route>
+              </Route>
+
+              <Route element={<RequireRole role="reviewer" />}>
+                <Route path="reviewer" element={<AppShell items={REVIEWER_NAV} roleLabel="Reviewer" />}>
+                  <Route index element={<ReviewQueue />} />
+                  <Route path="cases/:id" element={<ReviewCaseScreen />} />
                 </Route>
               </Route>
 

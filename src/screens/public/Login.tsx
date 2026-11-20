@@ -3,14 +3,17 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { homeFor, ROLE_LABEL } from '../../auth/roles';
 import { AuthError, type Role } from '../../auth/types';
 import { validateEmail } from '../../auth/validation';
+import { DEMO_REVIEWER } from '../../auth/localAuth';
+import { useApp } from '../../state/AppContext';
 import { useSession } from '../../state/Session';
 import { Alert, Button, describe, Field, PasswordInput, TextInput } from '../../ui/kit';
 import { AuthLayout } from './AuthLayout';
 
-const ROLES: Role[] = ['donor', 'recipient', 'blood_bank'];
+const ROLES: Role[] = ['donor', 'recipient', 'reviewer', 'blood_bank'];
 
 export function Login() {
   const { profile, loading, signIn, signOut } = useSession();
+  const { mode } = useApp();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const role: Role = ROLES.includes(params.get('role') as Role) ? (params.get('role') as Role) : 'donor';
@@ -93,6 +96,13 @@ export function Login() {
               onChange={(e) => setPassword(e.target.value)} {...describe('password', errors.password)}
             />
           </Field>
+          {role === 'reviewer' && (
+            <Alert tone="info" title="Reviewers review held requests">
+              {mode === 'local'
+                ? `Demo reviewer: ${DEMO_REVIEWER.email} with password ${DEMO_REVIEWER.password}.`
+                : 'Reviewer accounts are set up by the project owner. Ask for one to be added.'}
+            </Alert>
+          )}
           <div className="auth-form-actions">
             <Button type="submit" variant="primary" size="lg" block loading={busy}>Sign in as {ROLE_LABEL[role].toLowerCase()}</Button>
           </div>
@@ -100,7 +110,7 @@ export function Login() {
       )}
 
       <p className="auth-foot">
-        New to BloodGrid? <Link to={`/signup?role=${bank ? 'donor' : role}`}>Create an account</Link>
+        New to BloodGrid? <Link to={`/signup?role=${bank || role === 'reviewer' ? 'donor' : role}`}>Create an account</Link>
       </p>
     </AuthLayout>
   );

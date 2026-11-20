@@ -1,6 +1,7 @@
 import type { PostgrestError, SupabaseClient } from '@supabase/supabase-js';
 import type { BloodGroup, Donor, ObjectiveValues, Urgency } from '../engine';
-import { responseDeadline, type Flag, type PatientInput } from '../workflow';
+import { compareFields, type TypedFields } from '../fraud';
+import { findHospital, responseDeadline, type DocumentReading, type Flag, type PatientInput } from '../workflow';
 import { daysSince } from './dates';
 import { sectorDistanceKm } from './sectors';
 import {
@@ -20,6 +21,11 @@ import {
   type RequestDetail,
   type RequestRow,
   type RequestStatus,
+  type ReviewCase,
+  type ReviewDetail,
+  type ReviewOutcome,
+  type ReviewSource,
+  type ReviewStatus,
   type RoundInput,
   type SubmitResult,
   type Verification,
@@ -75,6 +81,8 @@ interface RequestDbRow {
   verification: Verification;
   flags: Flag[];
   round: number;
+  risk_score?: number;
+  review_status?: ReviewStatus | null;
   patients?: { full_name: string } | null;
 }
 
@@ -100,6 +108,7 @@ interface PrescriptionDbRow {
   file_type: string;
   file_size: number;
   file_hash: string;
+  reading?: DocumentReading | null;
 }
 
 const toPatient = (p: PatientDbRow): Patient => ({
@@ -110,7 +119,7 @@ const toPatient = (p: PatientDbRow): Patient => ({
 const toPrescription = (p: PrescriptionDbRow): PrescriptionRecord => ({
   doctorName: p.doctor_name, pmdcNumber: p.pmdc_number, hospitalId: p.hospital_id, issuedOn: p.issued_on, bloodGroup: p.blood_group,
   unitsPrescribed: p.units_prescribed, diagnosis: p.diagnosis, fileName: p.file_name, fileType: p.file_type, fileSize: p.file_size,
-  fileHash: p.file_hash,
+  fileHash: p.file_hash, pHash: null, reading: p.reading ?? null,
 });
 
 const toRequest = (r: RequestDbRow): RequestRow => ({
@@ -129,6 +138,8 @@ const toRequest = (r: RequestDbRow): RequestRow => ({
   verification: r.verification,
   flags: r.flags ?? [],
   round: r.round,
+  riskScore: r.risk_score ?? 0,
+  review: r.review_status ?? null,
 });
 
 /** Database error codes raised by the functions, in words a person can act on. */
@@ -149,6 +160,9 @@ const MESSAGES: Record<string, string> = {
   invalid_note: 'Describe what happened in 5 to 500 characters.',
   not_asked: 'You can only report requests you were asked about.',
   already_reported: 'You have already reported this request.',
+  in_review: 'This request is waiting for a review before donors are contacted.',
+  invalid_outcome: 'Choose clear, refuse or fraud.',
+  already_decided: 'This case has already been decided.',
 };
 
 function fail(error: PostgrestError | { message: string }): never {
@@ -217,16 +231,24 @@ export class SupabaseRepository implements Repository {
     const path = `${user.user.id}/${doc.hash}.${extension(doc.type)}`;
     const upload = await this.client.storage.from('prescriptions').upload(path, input.file, { contentType: doc.type, upsert: false });
     if (upload.error && !/exists|duplicate/i.test(upload.error.message)) throw new Error(`The file could not be uploaded: ${upload.error.message}`);
+    // Asks the Edge Function to read the stored file and record its fingerprint. Best effort: when it is
+    // not deployed or fails, the request still goes ahead, but only as Unverified (hash-unconfirmed).
+    try {
+      await this.client.functions.invoke('process-prescription', { body: { path } });
+    } catch {
+      /* the database notes the missing confirmation */
+    }
     const rx = input.prescription;
-    const result = await this.rpc<{ id: string; verification: Verification; flags: Flag[] }>('submit_request', {
+    const result = await this.rpc<{ id: string; verification: Verification; flags: Flag[]; risk_score?: number }>('submit_request', {
       p: {
         patient_id: input.patientId,
         units: input.units,
         urgency: input.urgency,
+        reading: input.reading ?? null,
         prescription: {
           doctor_name: rx.doctorName, pmdc_number: rx.pmdcNumber, hospital_id: rx.hospitalId, issued_on: rx.issuedOn,
           blood_group: rx.bloodGroup, units_prescribed: rx.unitsPrescribed, diagnosis: rx.diagnosis,
-          file_path: path, file_name: doc.name, file_type: doc.type, file_size: doc.size, file_hash: doc.hash,
+          file_path: path, file_name: doc.name, file_type: doc.type, file_size: doc.size, file_hash: doc.hash, phash: doc.pHash ?? null,
         },
       },
     });
@@ -383,6 +405,49 @@ export class SupabaseRepository implements Repository {
     return rows.map((x) => ({ id: x.id, requestId: x.request_id, requestCode: x.request_code, kind: x.kind, note: x.note, createdAt: x.created_at }));
   }
 
+  async listReviewCases(): Promise<ReviewCase[]> {
+    const rows = await this.rpc<Record<string, unknown>[]>('list_review_cases');
+    return rows.map((r) => ({
+      id: String(r.id), requestId: String(r.request_id), requestCode: String(r.request_code), source: r.source as ReviewSource,
+      status: r.status as ReviewStatus, riskScore: Number(r.risk_score), reason: String(r.reason), urgency: r.urgency as Urgency,
+      createdAt: String(r.created_at), decidedAt: (r.decided_at as string | null) ?? null, note: (r.note as string | null) ?? null,
+    }));
+  }
+
+  async getReviewCase(id: string): Promise<ReviewDetail | null> {
+    const j = await this.rpc<Record<string, any> | null>('get_review_case', { p_id: id }); // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (!j) return null;
+    const c = j.case;
+    const rq = j.request;
+    const pt = j.patient;
+    const rx = j.prescription;
+    const prescription: PrescriptionRecord = {
+      doctorName: rx.doctor_name, pmdcNumber: rx.pmdc_number, hospitalId: rx.hospital_id, issuedOn: rx.issued_on, bloodGroup: rx.blood_group,
+      unitsPrescribed: rx.units_prescribed, diagnosis: rx.diagnosis, fileName: rx.file_name, fileType: rx.file_type, fileSize: rx.file_size,
+      fileHash: rx.file_hash, pHash: rx.phash ?? null, reading: rx.reading ?? null,
+    };
+    const typed: TypedFields = {
+      patientName: pt.full_name, mrNumber: pt.mr_number, doctorName: prescription.doctorName, pmdcNumber: prescription.pmdcNumber,
+      hospitalId: prescription.hospitalId, issuedOn: prescription.issuedOn, bloodGroup: prescription.bloodGroup, unitsPrescribed: prescription.unitsPrescribed,
+    };
+    const { data: signed } = await this.client.storage.from('prescriptions').createSignedUrl(rx.file_path, 600);
+    return {
+      id: c.id, requestId: c.request_id, requestCode: rq.code, source: c.source, status: c.status, riskScore: rq.risk_score, reason: c.reason,
+      urgency: rq.urgency, createdAt: c.created_at, decidedAt: c.decided_at ?? null, note: c.note ?? null,
+      flags: rq.flags ?? [],
+      patient: { fullName: pt.full_name, mrNumber: pt.mr_number, hospitalId: pt.hospital_id, bloodGroup: pt.blood_group, birthYear: pt.birth_year },
+      prescription,
+      comparison: prescription.reading ? compareFields(typed, prescription.reading.fields, (h) => findHospital(h)?.name ?? h) : [],
+      reports: (j.reports ?? []).map((x: { kind: ReportKind; note: string; created_at: string }) => ({ kind: x.kind, note: x.note, createdAt: x.created_at })),
+      accountHistory: { requests: Number(j.account.requests), refused: Number(j.account.refused), flagged: Boolean(j.account.flagged) },
+      fileUrl: signed?.signedUrl ?? null,
+    };
+  }
+
+  async decideReview(id: string, outcome: ReviewOutcome, note: string) {
+    await this.rpc('decide_review', { p_id: id, p_outcome: outcome, p_note: note.trim() });
+  }
+
   async prescriptionUrl(requestId: string): Promise<string | null> {
     const { data: rx, error } = await this.client.from('prescriptions').select('file_path').eq('request_id', requestId).maybeSingle();
     if (error) fail(error);
@@ -398,6 +463,6 @@ export class SupabaseRepository implements Repository {
 function emptyPrescription(r: RequestRow): PrescriptionRecord {
   return {
     doctorName: '', pmdcNumber: '', hospitalId: r.hospitalId, issuedOn: '', bloodGroup: r.recipientGroup, unitsPrescribed: r.units,
-    diagnosis: '', fileName: '', fileType: '', fileSize: 0, fileHash: '',
+    diagnosis: '', fileName: '', fileType: '', fileSize: 0, fileHash: '', pHash: null, reading: null,
   };
 }

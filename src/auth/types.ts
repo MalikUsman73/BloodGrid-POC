@@ -1,7 +1,8 @@
 import type { BloodGroup } from '../engine';
 
-export type Role = 'donor' | 'recipient' | 'blood_bank';
-export type SignUpRole = Exclude<Role, 'blood_bank'>;
+export type Role = 'donor' | 'recipient' | 'blood_bank' | 'reviewer';
+/** Blood banks and reviewers are set up by the project, never by sign-up. */
+export type SignUpRole = Exclude<Role, 'blood_bank' | 'reviewer'>;
 
 export interface Profile {
   id: string;
