@@ -82,6 +82,11 @@ Units required: 2
 Dr. Sana Malik
 PMDC No: 10234-P`;
 
+  it('drops stray marks that OCR reads between the name and the age', () => {
+    expect(extractFields('Patient: Hina Iqbal ~~ Age: 57\nMR No: EMC-2996').patientName).toBe('Hina Iqbal');
+    expect(extractFields('Patient: Sara Khan | Age: 78').patientName).toBe('Sara Khan');
+  });
+
   it('pulls named fields out of typical printed text', () => {
     expect(extractFields(TEXT)).toEqual({
       patientName: 'Ali Raza', mrNumber: 'CGH-1001', doctorName: 'Dr. Sana Malik', pmdcNumber: '10234-P',

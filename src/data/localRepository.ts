@@ -1,7 +1,7 @@
 import { canPreempt, contactSetSize, isCompatible, type BloodGroup, type Donor, type Urgency } from '../engine';
 import { NEAR_DUPLICATE_BITS, compareFields, hammingHex, isPHash, type TypedFields } from '../fraud';
 import {
-  CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
+  CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, isAppealable, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
   responseDeadline, riskScore, validatePatient, validateRequest,
   type Flag, type PatientInput, type RequestHistory,
 } from '../workflow';
@@ -82,6 +82,7 @@ interface LocalRequest {
   flags: Flag[];
   round: number;
   riskScore: number;
+  appealNote: string | null;
   prescription: PrescriptionRecord;
   fileUrl: string | null;
   rows: LocalRow[];
@@ -311,6 +312,7 @@ export class LocalRepository implements Repository {
       status: r.status, createdAt: r.createdAt, patientId: r.patientId, patientName: patient?.fullName ?? '', hospitalId: r.hospitalId,
       verification: r.verification, flags: r.flags, round: r.round, riskScore: r.riskScore,
       review: this.cases.filter((c) => c.requestId === r.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.status ?? null,
+      appealNote: r.appealNote,
     };
   }
 
@@ -383,7 +385,8 @@ export class LocalRepository implements Repository {
 
     const flags = detectFlags(request, history, now);
     const decision = decide(flags);
-    if (decision === 'Rejected') throw new RequestRefusedError(flags);
+    // A look-alike file is saved, closed and can be appealed; any other serious flag is refused and nothing is saved.
+    if (decision === 'Rejected' && !isAppealable(flags)) throw new RequestRefusedError(flags);
     const hospital = findHospital(patient.hospitalId)!;
     const rx = input.prescription;
     const id = `local-${this.seq}`;
@@ -399,13 +402,14 @@ export class LocalRepository implements Repository {
       sector: hospital.sector,
       hospitalId: hospital.id,
       k: 0,
-      status: 'Awaiting response',
+      status: decision === 'Rejected' ? 'Cancelled' : 'Awaiting response',
       createdAt: this.iso(),
       confirmedAt: null,
       verification: decision,
       flags,
       round: 0,
       riskScore: riskScore(flags),
+      appealNote: null,
       prescription: {
         doctorName: rx.doctorName.trim(), pmdcNumber: rx.pmdcNumber.trim().toUpperCase(), hospitalId: rx.hospitalId,
         issuedOn: rx.issuedOn, bloodGroup: rx.bloodGroup as BloodGroup, unitsPrescribed: rx.unitsPrescribed,
@@ -711,7 +715,7 @@ export class LocalRepository implements Repository {
     const r = this.requests.find((x) => x.id === c.requestId) as LocalRequest;
     if (outcome === 'Clear') {
       c.status = 'Cleared';
-      r.verification = c.source === 'Automatic' ? 'Verified' : c.before;
+      r.verification = c.source === 'Donor report' ? c.before : 'Verified';
     } else {
       c.status = 'Refused';
       this.closeRequest(r);
@@ -719,6 +723,26 @@ export class LocalRepository implements Repository {
     }
     c.decidedAt = this.iso();
     c.note = text;
+  }
+
+  async appealRequest(id: string, note: string): Promise<void> {
+    this.sweep();
+    this.requireRecipient();
+    const r = this.ownRequest(id);
+    if (r.verification !== 'Rejected') throw new Error('Only a rejected request can be appealed.');
+    if (r.appealNote !== null) throw new Error('This request has already been appealed.');
+    const text = note.trim();
+    if (text.length < 10 || text.length > 500) throw new Error('Explain in 10 to 500 characters why the document is genuine.');
+    if (this.requests.some((x) => x.patientId === r.patientId && x.id !== r.id && !x.archived && OPEN.includes(x.status))) {
+      throw new RequestRejectedError({ duplicate: 'This patient already has an open request. Follow that one, or cancel it before appealing.' });
+    }
+    r.appealNote = text;
+    r.verification = 'Review';
+    r.status = 'Awaiting response';
+    this.cases.unshift({
+      id: this.nextId('rc'), requestId: r.id, source: 'Appeal', status: 'Open', createdAt: this.iso(), decidedAt: null, note: null,
+      reason: `${r.flags.filter((f) => f.severity === 'high').map((f) => f.message).join(' ')} Seeker's appeal: ${text}`, before: 'Rejected',
+    });
   }
 
   async confirmDonation(requestDonorId: string, outcome: 'Donated' | 'No show', thanks = '') {

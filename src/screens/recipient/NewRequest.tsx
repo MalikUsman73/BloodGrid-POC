@@ -176,6 +176,11 @@ export function NewRequest() {
       if (result.verification === 'Unverified') {
         toast.success('Request sent as unverified: some details could not be checked, and donors will see that.');
       }
+      if (result.verification === 'Rejected') {
+        toast.error('This document looks like one already used. You can appeal from the request page.');
+        navigate(`/recipient/requests/${result.id}`);
+        return;
+      }
       if (result.verification === 'Review') {
         toast.success('Request received. A reviewer will check it before donors are asked.');
         navigate(`/recipient/requests/${result.id}`);

@@ -38,6 +38,7 @@ npm run dev                  # http://localhost:5173
 | `npm run build` | Typecheck and production build into `dist/` |
 | `npm run test:db` | SQL checks against a scratch Postgres (needs psql) |
 | `npm run benchmark` | NSGA-III vs NSGA-II vs exact front: hypervolume, IGD, objective correlations |
+| `npm run evaluate:ocr` | Real Tesseract.js on synthetic prescription images (needs `OCR_LANG_PATH`, see the script header) |
 | `npm run evaluate:fraud` | Synthetic prescriptions: field reading under OCR noise, mismatch detection, look-alike hash recall and false positives |
 | `npm run seed:generate` | Rewrite `supabase/seed.sql` from the seeded generator |
 

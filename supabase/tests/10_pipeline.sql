@@ -313,20 +313,42 @@ select set_config('request.jwt.claim.sub', :'Q', false);
 set role authenticated;
 select public.cancel_request((:'qres1'::jsonb ->> 'id')::uuid);
 
--- A file that is not byte-identical but looks the same (2 bits apart) is refused as a look-alike, wherever it comes from.
+-- A file that is not byte-identical but looks the same (2 bits apart) is rejected as a look-alike, wherever it comes from.
+-- The request is saved closed, so the seeker can appeal; an unrelated picture is not a look-alike.
 reset role;
 select set_config('request.jwt.claim.sub', :'R', false);
 set role authenticated;
 select (public.save_patient('{"full_name":"Lookalike Pat","mr_number":"CGH-9201","hospital_id":"H-CGH","blood_group":"A+","birth_year":1990}')).id as l1 \gset
+select pg_temp.mk(:'l1', 1, 'Urgent', 'A+', repeat('3', 64), '10234-P', null, 'f0f0f0f0f0f0f0f3') as lres \gset
+select (:'lres'::jsonb ->> 'verification') = 'Rejected' and (:'lres'::jsonb -> 'flags' -> 0 ->> 'code') = 'document-lookalike' as ok \gset
+\if :ok \echo look-alike rejected and saved \else \echo FAIL expected Rejected look-alike :lres \quit \endif
+select set_config('t.lid', :'lres'::jsonb ->> 'id', false);
 do $$ begin
-  begin
-    perform pg_temp.mk((select id from public.patients where mr_number = 'CGH-9201'), 1, 'Urgent', 'A+', repeat('3', 64), '10234-P', null, 'f0f0f0f0f0f0f0f3');
-    assert false, 'look-alike accepted';
-  exception when sqlstate 'P0001' then assert sqlerrm like 'refused:%document-lookalike%', sqlerrm; end;
+  assert (select status from public.blood_requests where id = current_setting('t.lid')::uuid) = 'Cancelled', 'rejected request is closed';
   -- Unrelated pictures are not look-alikes.
   perform pg_temp.mk((select id from public.patients where mr_number = 'CGH-9201'), 1, 'Urgent', 'A+', repeat('4', 64), '10234-P', null, '0f0f0f0f0f0f0f0f');
+  perform public.cancel_request((select id from public.blood_requests where requester_id = current_setting('request.jwt.claim.sub')::uuid order by created_at desc limit 1));
+  -- Appeals need a real note, belong to the owner, and can be made once.
+  begin perform public.appeal_request(current_setting('t.lid')::uuid, 'short'); assert false, 'short note accepted';
+  exception when sqlstate 'P0001' then assert sqlerrm = 'invalid_appeal', sqlerrm; end;
+  perform public.appeal_request(current_setting('t.lid')::uuid, 'This is a fresh photo of my own prescription.');
+  assert (select verification from public.blood_requests where id = current_setting('t.lid')::uuid) = 'Review', 'appeal goes to review';
+  assert (select review_status from public.blood_requests where id = current_setting('t.lid')::uuid) = 'Open', 'appeal case opened';
+  begin perform public.appeal_request(current_setting('t.lid')::uuid, 'Appealing a second time please.'); assert false, 'second appeal accepted';
+  exception when sqlstate 'P0001' then assert sqlerrm = 'not_rejected', sqlerrm; end;
 end $$;
-select public.cancel_request((select id from public.blood_requests where requester_id = :'R' order by created_at desc limit 1));
+select set_config('request.jwt.claim.sub', :'V', false);
+do $$ begin
+  assert (select source from public.list_review_cases() where request_id = current_setting('t.lid')::uuid) = 'Appeal', 'queue shows an appeal';
+  perform public.decide_review((select id from public.list_review_cases() where request_id = current_setting('t.lid')::uuid), 'Clear', 'Same patient, a new photograph of the paper.');
+end $$;
+reset role;
+do $$ begin
+  assert (select verification from public.blood_requests where id = current_setting('t.lid')::uuid) = 'Verified', 'cleared appeal is verified';
+end $$;
+select set_config('request.jwt.claim.sub', :'R', false);
+set role authenticated;
+select public.cancel_request(current_setting('t.lid')::uuid);
 reset role;
 -- The refusal message never says which blood group another account recorded.
 select set_config('request.jwt.claim.sub', :'Q', false);
@@ -396,7 +418,7 @@ do $$ declare j jsonb; begin
 end $$;
 reset role;
 do $$ begin
-  assert (select verification from public.blood_requests where review_status = 'Cleared') = 'Verified', 'cleared request is verified';
+  assert (select verification from public.blood_requests where review_status = 'Cleared' and requester_id = '77777777-7777-7777-7777-777777777777') = 'Verified', 'cleared request is verified';
 end $$;
 -- Once cleared, the seeker can start matching.
 select set_config('request.jwt.claim.sub', :'Q', false);

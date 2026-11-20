@@ -163,6 +163,15 @@ export const FLAG_WEIGHT: Partial<Record<FlagCode, number>> = {
 const SEVERITY_WEIGHT: Record<Severity, number> = { high: 100, medium: 25, low: 10 };
 export const weightOf = (f: Flag): number => f.weight ?? FLAG_WEIGHT[f.code] ?? SEVERITY_WEIGHT[f.severity];
 
+/**
+ * A rejection the seeker may appeal: the only serious flag is a look-alike file, which a picture hash can raise
+ * for an honest photo of a page already on record. Any other serious flag is refused outright.
+ */
+export function isAppealable(flags: Flag[]): boolean {
+  const high = flags.filter((f) => f.severity === 'high');
+  return high.length > 0 && high.every((f) => f.code === 'document-lookalike');
+}
+
 /** Score at which a request is shown as unverified, held for review, and refused. */
 export const UNVERIFIED_FROM = 25;
 export const REVIEW_FROM = 60;

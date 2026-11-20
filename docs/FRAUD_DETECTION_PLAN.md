@@ -159,11 +159,15 @@ Built:
 Evaluation findings (synthetic data, so indicative only):
 
 - A clean read matches the typed values on every field, and a changed blood group, unit count, PMDC number or date is caught every time.
-- OCR noise is the real risk. With simulated errors at 2% of characters, 11% of honest requests would see a mismatch; at 5%, 29%. This is why a mismatch is shown to the seeker to correct and why only combined signals send a request to review. Real Tesseract could not be run in the build sandbox (its language data was blocked), so these figures test the parser, not the engine. Re-run on real scans once there is consent for samples.
+- The figures below simulate OCR errors. The real-engine measurement is in the paragraph that follows the list of what was built. OCR noise is the real risk. With simulated errors at 2% of characters, 11% of honest requests would see a mismatch; at 5%, 29%. This is why a mismatch is shown to the seeker to correct and why only combined signals send a request to review. Real Tesseract could not be run in the build sandbox (its language data was blocked), so these figures test the parser, not the engine. Re-run on real scans once there is consent for samples.
 - The look-alike threshold was tuned from a sweep. At 6 bits, 11% of different pages looked alike, which would wrongly refuse honest requests. At 3 bits it is about 1%, with recall on re-saved copies around 87%. The threshold is 3. Sparse text pages carry little detail, so real photographs should do better, but this is not proven.
-- Because a look-alike is a high flag and is refused, the 3-bit setting favours not wrongly refusing a genuine patient. Moving look-alikes to Review rather than Rejected is a reasonable alternative if the team prefers.
+- A look-alike is Rejected, but because the hash can match an honest photo of the same page, that one rejection can be appealed (next section). Every other serious flag is still refused outright and nothing is saved.
 
-Not done: the Edge Function has been written but not deployed or run; server-side OCR; a browser test of the reviewer screens (reviewer logic is covered by unit tests and SQL checks).
+Appeal flow (decided 2026-11-20): a request whose only serious flag is a look-alike file is saved closed with status Rejected, and the seeker sees the reasons and an Appeal button. The seeker writes a note (10 to 500 characters); the request becomes a review case (source Appeal) and moves to Review. A reviewer clears it (it becomes Verified and donors can be asked) or refuses it (closed). A request can be appealed once, and not while the same patient has another open request. A reused or byte-identical file, a conflicting patient record and a flagged account stay refused outright.
+
+Real OCR measurement: `npm run evaluate:ocr` draws synthetic prescriptions in headless Chromium, reads them with the real Tesseract.js engine and runs the same parser and comparison the app uses (results in `docs/ocr-evaluation-results.txt`). On 30 documents per condition: a clean scan reads every field except two patient or doctor names (93 to 97%); a phone-like photo reads 97% of names and every other field; a poor photo (360 pixels wide, blurred, tilted) reads 80% of patient names, 93% of doctor names and every other field, with 13% of patient names not read. No honest request showed a mismatch in any condition. Running it exposed a parser fault (stray marks between the name and "Age" were kept in the name), now fixed and tested. These are printed Arial-style pages: handwriting, stamps, coloured paper, tables and real hospital layouts are not covered, and the language data came from the npm package `@tesseract.js-data/eng` (the browser downloads the same file from a CDN, which was blocked in the build sandbox). Remaining gaps: real prescriptions, handwriting, PDFs (not read in the browser), and Urdu text.
+
+Not done: the Edge Function has been written but not deployed or run; server-side OCR; a browser test of the reviewer and appeal screens (that logic is covered by unit tests and SQL checks).
 
 ## 11. Later items: how they would work
 
@@ -199,3 +203,32 @@ Methods: error-level analysis (re-save and see which regions compress differentl
 ### 11.4 Tuning on real data
 
 Needs real, consented prescriptions and outcomes (which requests turned out genuine and which were fraud). With them: measure OCR accuracy per field on real photos, re-tune the flag weights and the Review line, and check the false-positive rate on genuine requests. Until then the weights are reasoned estimates. Legal and ethics needs: informed consent, anonymisation, storage limits and approval from the supervisor or ethics board, since the documents are health records.
+
+## 12. Admin panel: suggested rights and screens (for discussion)
+
+Keep the reviewer as the person who decides cases, and add an admin above them who manages people and rules but does not decide cases alone.
+
+**Rights an admin should have**
+- Create, suspend and remove reviewer and blood-bank accounts. This replaces the SQL step. Sign-up should never create them.
+- See every account with its role, status, flag history and request counts; flag or unflag an account with a written reason.
+- Reassign or override a case, and re-open a decided one, with a reason that is always recorded.
+- Edit the reference data: hospitals, the doctor registry, blood banks and sectors.
+- Change the fraud settings: flag weights, the Review and Reject lines, the look-alike threshold, the request-burst limit and the donor-report limit, each with a recorded before and after value.
+- Read the audit log. Admins should not be able to edit or delete it.
+
+**Rights an admin should not have**
+- No access to prescription files or patient details by default. Open a document only through a logged "view" action with a reason.
+- No silent edits to a request, a donor's availability or a donation record.
+- No deletion of review cases or reports. Reports should be kept as evidence even after an account is cleared.
+- Only a second admin can remove an admin, so one account cannot lock the team out.
+
+**Screens worth building**
+1. Dashboard: open cases and their age, requests by outcome (Verified, Unverified, Review, Rejected), appeal outcomes, and the share of reviewed requests later cleared (the false-positive rate).
+2. Cases: the reviewer queue plus assignment, ageing and a filter by source (Automatic, Donor report, Appeal).
+3. Accounts: search, role, flag status, history, suspend and restore.
+4. Reference data: doctors, hospitals, blood banks, with the date each doctor was last checked against PMDC and a place to record the result of a manual lookup.
+5. Fraud settings: the weights and thresholds with a "test on past requests" preview before saving.
+6. Audit log: who did what and when, searchable and read-only.
+7. Reports from donors: grouped by account so repeat reports are easy to see.
+
+**Order to build in**: accounts with roles and the audit log first, then the dashboard, then reference data, then editable settings. Settings come last because a wrong weight changes who is refused.

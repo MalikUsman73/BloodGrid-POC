@@ -83,6 +83,7 @@ interface RequestDbRow {
   round: number;
   risk_score?: number;
   review_status?: ReviewStatus | null;
+  appeal_note?: string | null;
   patients?: { full_name: string } | null;
 }
 
@@ -140,6 +141,7 @@ const toRequest = (r: RequestDbRow): RequestRow => ({
   round: r.round,
   riskScore: r.risk_score ?? 0,
   review: r.review_status ?? null,
+  appealNote: r.appeal_note ?? null,
 });
 
 /** Database error codes raised by the functions, in words a person can act on. */
@@ -161,6 +163,9 @@ const MESSAGES: Record<string, string> = {
   not_asked: 'You can only report requests you were asked about.',
   already_reported: 'You have already reported this request.',
   in_review: 'This request is waiting for a review before donors are contacted.',
+  not_rejected: 'Only a rejected request can be appealed.',
+  already_appealed: 'This request has already been appealed.',
+  invalid_appeal: 'Explain in 10 to 500 characters why the document is genuine.',
   invalid_outcome: 'Choose clear, refuse or fraud.',
   already_decided: 'This case has already been decided.',
 };
@@ -330,6 +335,10 @@ export class SupabaseRepository implements Repository {
 
   async cancelRequest(id: string) {
     await this.rpc('cancel_request', { p_id: id });
+  }
+
+  async appealRequest(id: string, note: string) {
+    await this.rpc('appeal_request', { p_id: id, p_note: note.trim() });
   }
 
   async respond(requestDonorId: string, state: 'Accepted' | 'Declined') {

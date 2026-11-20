@@ -66,10 +66,11 @@ export const VERIFICATION_LABEL: Record<string, string> = {
   Verified: 'Checks passed',
   Unverified: 'Unverified: some details could not be checked',
   Review: 'Under review',
+  Rejected: 'Rejected: the document matches an earlier one',
 };
 
 export function verificationTone(v: string): RequestTone {
-  return v === 'Verified' ? 'ok' : 'warn';
+  return v === 'Verified' ? 'ok' : v === 'Rejected' ? 'bad' : 'warn';
 }
 
 export const severityTone = (s: string): RequestTone => (s === 'high' ? 'bad' : s === 'medium' ? 'warn' : 'neutral');

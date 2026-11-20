@@ -16,45 +16,11 @@
  * the parser's tolerance, and re-run with real scans when the team has consent-covered samples.
  */
 import { writeFileSync } from 'node:fs';
-import { HOSPITALS } from '../src/workflow/registry';
+import { GROUPS, docMaker, rng } from './synthetic-docs';
 import { NEAR_DUPLICATE_BITS, compareFields, dHashFromRGBA, extractFields, hammingHex, type TypedFields } from '../src/fraud';
 
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 const R = rng(2026);
-const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(R() * xs.length)];
-const int = (lo: number, hi: number) => lo + Math.floor(R() * (hi - lo + 1));
-
-const FIRST = ['Ali', 'Sara', 'Bilal', 'Hina', 'Usman', 'Ayesha', 'Zain', 'Maryam', 'Hamza', 'Noor'];
-const LAST = ['Raza', 'Khan', 'Malik', 'Ahmed', 'Sheikh', 'Butt', 'Iqbal', 'Hussain', 'Chaudhry', 'Siddiqui'];
-const HOSP: Array<[string, string, string]> = HOSPITALS.map((h) => [h.id, h.name.toUpperCase(), h.id.replace('H-', '')]);
-const GROUPS = ['O-', 'O+', 'A-', 'A+', 'B-', 'B+', 'AB-', 'AB+'];
-
-interface Doc { typed: TypedFields; text: string }
-
-function makeDoc(): Doc {
-  const [hid, hname, code] = pick(HOSP);
-  const patientName = `${pick(FIRST)} ${pick(LAST)}`;
-  const doctorName = `Dr. ${pick(FIRST)} ${pick(LAST)}`;
-  const mr = `${code}-${int(1000, 9999)}`;
-  const pmdc = `${int(10000, 59999)}-${pick(['P', 'M', 'F'])}`;
-  const group = pick(GROUPS);
-  const units = int(1, 4);
-  const d = new Date(Date.UTC(2026, 9, int(1, 19)));
-  const iso = d.toISOString().slice(0, 10);
-  const dmy = `${String(d.getUTCDate()).padStart(2, '0')}/10/2026`;
-  const lines = [hname, 'Islamabad', `Patient: ${patientName}     Age: ${int(18, 80)}`, `MR No: ${mr}`, `Date: ${dmy}`, `Blood Group: ${group}`, `Units required: ${units}`, doctorName, `PMDC No: ${pmdc}`];
-  const typed = { patientName, mrNumber: mr, doctorName, pmdcNumber: pmdc, hospitalId: hid, issuedOn: iso, bloodGroup: group, unitsPrescribed: units } as unknown as TypedFields;
-  return { typed, text: lines.join('\n') };
-}
+const { int, makeDoc } = docMaker(R);
 
 const CONFUSE: Record<string, string> = { O: '0', '0': 'O', l: '1', '1': 'l', I: '1', S: '5', '5': 'S', B: '8', '8': 'B', e: 'c', a: 'o', n: 'm' };
 function corrupt(text: string, rate: number): string {

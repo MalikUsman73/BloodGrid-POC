@@ -17,7 +17,7 @@ export type DonorState = 'Sent' | 'Accepted' | 'Declined' | 'Stood Down' | 'Expi
  * Unverified: the request went ahead, but BloodGrid's checks found something minor, and donors are told.
  * Review: held for a reviewer, and donors are not contacted until it is cleared.
  */
-export type Verification = 'Verified' | 'Unverified' | 'Review';
+export type Verification = 'Verified' | 'Unverified' | 'Review' | 'Rejected';
 /** What a donor can report about a request. Reports open a review case; a reviewer decides whether the account is flagged. */
 export const REPORT_KINDS = ['Asked for payment', 'Suspected fraud', 'Wrong details', 'Other'] as const;
 export type ReportKind = (typeof REPORT_KINDS)[number];
@@ -78,6 +78,8 @@ export interface RequestRow {
   riskScore: number;
   /** State of the review case for this request, if one was opened. */
   review: ReviewStatus | null;
+  /** The seeker's note when they appealed a rejection; null if not appealed. */
+  appealNote: string | null;
 }
 
 export interface RequestDonorRow {
@@ -182,7 +184,7 @@ export interface RoundInput {
 
 export type ReviewStatus = 'Open' | 'Cleared' | 'Refused';
 /** Why a case was opened: the risk score put it there, or donors reported the request. */
-export type ReviewSource = 'Automatic' | 'Donor report';
+export type ReviewSource = 'Automatic' | 'Donor report' | 'Appeal';
 /** A reviewer's decision. Fraud refuses the request and flags the requester's account. */
 export type ReviewOutcome = 'Clear' | 'Refuse' | 'Fraud';
 
@@ -234,6 +236,11 @@ export interface Repository {
   listRequests(): Promise<RequestRow[]>;
   getRequest(id: string): Promise<RequestDetail | null>;
   cancelRequest(id: string): Promise<void>;
+  /**
+   * Appeals a rejected request (one the look-alike check refused). The note says why the document is genuine; the
+   * request goes to a reviewer and can be appealed once.
+   */
+  appealRequest(id: string, note: string): Promise<void>;
   respond(requestDonorId: string, state: 'Accepted' | 'Declined'): Promise<RequestStatus>;
   /**
    * The seeker confirms whether an accepted donor came. "Donated" starts the donor's rest period and may

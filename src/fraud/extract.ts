@@ -110,7 +110,8 @@ function after(text: string, labels: string): string | undefined {
 
 export function parsePatient(text: string): string | undefined {
   const v = after(text, 'patient(?:\\s*name)?|name\\s*of\\s*patient');
-  return v?.replace(/\b(?:age|sex|mr|mrn|reg|gender|date)\b.*$/i, '').replace(/[|,;]+$/, '').trim() || undefined;
+  // OCR often reads the gap before "Age" as stray marks (~~, |), so trailing non-letters are dropped too.
+  return v?.replace(/\b(?:age|sex|mr|mrn|reg|gender|date)\b.*$/i, '').replace(/[^A-Za-z.'’)]+$/, '').trim() || undefined;
 }
 
 export function parseMr(text: string): string | undefined {

@@ -32,8 +32,9 @@ export function RequestDetail() {
   const [tab, setTab] = useState<Tab>('donors');
   const [pending, setPending] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<MatchOutcome | null>(() => recallOutcome(id));
-  const [busy, setBusy] = useState<'round' | 'cancel' | 'doc' | null>(null);
+  const [busy, setBusy] = useState<'round' | 'cancel' | 'doc' | 'appeal' | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [appealText, setAppealText] = useState('');
   const [, setTick] = useState(0);
 
   const load = useCallback(async () => {
@@ -115,6 +116,21 @@ export function RequestDetail() {
     }
   }
 
+  async function appeal() {
+    if (!detail) return;
+    setBusy('appeal');
+    try {
+      await repo.appealRequest(detail.id, appealText);
+      toast.success('Appeal sent. A reviewer will look at it.');
+      setAppealText('');
+      await load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Could not send the appeal.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function openDocument() {
     if (!detail) return;
     setBusy('doc');
@@ -175,7 +191,29 @@ export function RequestDetail() {
       />
 
       <div className="stack-sm" style={{ marginBottom: 20 }}>
-        {underReview && detail.round === 0 && (
+        {detail.verification === 'Rejected' && (
+          <Alert tone="bad" title="This request was rejected">
+            <span>
+              The prescription you attached looks like one already used on another request, even though the file is not identical. No donor
+              has been asked. If this is a genuine prescription, for example a new photo of your own paper, appeal below and a reviewer will check it.
+            </span>
+            <TextInput
+              aria-label="Why the document is genuine" placeholder="Why is this document genuine? (10 to 500 characters)" maxLength={500}
+              value={appealText} onChange={(e) => setAppealText(e.target.value)} style={{ marginTop: 10 }}
+            />
+            <div style={{ marginTop: 10 }}>
+              <Button size="sm" variant="primary" disabled={busy === 'appeal' || appealText.trim().length < 10} onClick={() => void appeal()}>
+                Appeal this rejection
+              </Button>
+            </div>
+          </Alert>
+        )}
+        {underReview && detail.round === 0 && detail.appealNote && (
+          <Alert tone="warn" title="Appeal with a reviewer">
+            Your appeal has been sent. No donor has been asked yet. A reviewer will clear or refuse the request, and you will see the result here.
+          </Alert>
+        )}
+        {underReview && detail.round === 0 && !detail.appealNote && (
           <Alert tone="warn" title="Waiting for a review">
             BloodGrid&apos;s checks found things a person should look at, so no donor has been asked yet. A reviewer will clear or refuse the
             request. You will see it here as soon as they decide.

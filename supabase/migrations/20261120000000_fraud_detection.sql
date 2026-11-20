@@ -24,15 +24,17 @@ alter table public.prescriptions
 create index prescriptions_phash_idx on public.prescriptions (phash);
 
 alter table public.blood_requests drop constraint blood_requests_verification_check;
-alter table public.blood_requests add constraint blood_requests_verification_check check (verification in ('Verified','Unverified','Review'));
+alter table public.blood_requests add constraint blood_requests_verification_check check (verification in ('Verified','Unverified','Review','Rejected'));
 alter table public.blood_requests
   add column risk_score int not null default 0,
+  -- Set when the seeker appeals a rejection. A request can be appealed once.
+  add column appeal_note text check (char_length(appeal_note) between 10 and 500),
   add column review_status text check (review_status in ('Open','Cleared','Refused'));
 
 create table public.review_cases (
   id         uuid primary key default gen_random_uuid(),
   request_id uuid not null references public.blood_requests (id) on delete cascade,
-  source     text not null check (source in ('Automatic','Donor report')),
+  source     text not null check (source in ('Automatic','Donor report','Appeal')),
   status     text not null default 'Open' check (status in ('Open','Cleared','Refused')),
   reason     text not null default '',
   before     text not null default 'Unverified',
@@ -242,6 +244,7 @@ declare
   v_id uuid;
   v_code text;
   v_mismatch text;
+  v_appealable boolean;
 begin
   if not exists (select 1 from public.profiles where id = auth.uid() and role = 'recipient') then
     raise exception 'not_allowed' using errcode = 'P0001';
@@ -413,7 +416,12 @@ begin
     when v_score >= 60 then 'Review'
     when v_score >= 25 then 'Unverified'
     else 'Verified' end;
-  if v_decision = 'Rejected' then
+  -- A rejection caused only by a look-alike file can be appealed (the picture hash can match an honest photo
+  -- of the same page), so that request is saved, closed, and shown to the seeker with an Appeal button.
+  -- Every other rejection is refused outright and nothing is saved.
+  v_appealable := v_decision = 'Rejected'
+    and not exists (select 1 from jsonb_array_elements(v_flags) f where f ->> 'severity' = 'high' and f ->> 'code' <> 'document-lookalike');
+  if v_decision = 'Rejected' and not v_appealable then
     raise exception 'refused:%', v_flags::text using errcode = 'P0001';
   end if;
 
@@ -424,7 +432,7 @@ begin
      risk_score, review_status)
   values
     (v_code, v_pt.blood_group, v_units, v_urgency, v_sector, 0, auth.uid(), v_pt.id, v_pt.hospital_id, v_decision, v_flags, 0,
-     'Awaiting response', v_score, case when v_decision = 'Review' then 'Open' end)
+     case when v_decision = 'Rejected' then 'Cancelled' else 'Awaiting response' end, v_score, case when v_decision = 'Review' then 'Open' end)
   returning id into v_id;
 
   insert into public.prescriptions
@@ -447,6 +455,33 @@ begin
   end if;
 
   return jsonb_build_object('id', v_id, 'verification', v_decision, 'flags', v_flags, 'risk_score', v_score);
+end;
+$$;
+
+-- The seeker appeals a rejected request with a note. It becomes a review case and waits for a reviewer.
+create function public.appeal_request(p_id uuid, p_note text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  r public.blood_requests%rowtype;
+  v_note text := btrim(coalesce(p_note, ''));
+begin
+  select * into r from public.blood_requests where id = p_id and requester_id = auth.uid() for update;
+  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if r.verification <> 'Rejected' then raise exception 'not_rejected' using errcode = 'P0001'; end if;
+  if r.appeal_note is not null then raise exception 'already_appealed' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 10 and 500 then raise exception 'invalid_appeal' using errcode = 'P0001'; end if;
+  if exists (select 1 from public.blood_requests
+              where patient_id = r.patient_id and id <> r.id and not archived and status in ('Awaiting response','Unfilled')) then
+    raise exception 'invalid:duplicate:This patient already has an open request. Follow that one, or cancel it before appealing.' using errcode = 'P0001';
+  end if;
+  update public.blood_requests
+     set verification = 'Review', status = 'Awaiting response', review_status = 'Open', appeal_note = v_note
+   where id = r.id;
+  insert into public.review_cases (request_id, source, reason, before)
+  values (r.id, 'Appeal',
+          coalesce((select string_agg(f ->> 'message', ' ') from jsonb_array_elements(r.flags) f where f ->> 'severity' = 'high'), '')
+            || ' Seeker''s appeal: ' || v_note,
+          'Rejected');
 end;
 $$;
 
@@ -531,7 +566,7 @@ begin
   select * into v_rx from public.prescriptions where request_id = r.id;
   return jsonb_build_object(
     'case', to_jsonb(c),
-    'request', jsonb_build_object('id', r.id, 'code', r.code, 'urgency', r.urgency, 'risk_score', r.risk_score, 'flags', r.flags),
+    'request', jsonb_build_object('id', r.id, 'code', r.code, 'urgency', r.urgency, 'risk_score', r.risk_score, 'flags', r.flags, 'appeal_note', r.appeal_note),
     'patient', jsonb_build_object('full_name', v_pt.full_name, 'mr_number', v_pt.mr_number, 'hospital_id', v_pt.hospital_id,
                                   'blood_group', v_pt.blood_group, 'birth_year', v_pt.birth_year),
     'prescription', jsonb_build_object('doctor_name', v_rx.doctor_name, 'pmdc_number', v_rx.pmdc_number, 'hospital_id', v_rx.hospital_id,
@@ -572,7 +607,7 @@ begin
 
   if p_outcome = 'Clear' then
     update public.blood_requests
-       set verification = case when c.source = 'Automatic' then 'Verified' else c.before end, review_status = 'Cleared'
+       set verification = case when c.source in ('Automatic','Appeal') then 'Verified' else c.before end, review_status = 'Cleared'
      where id = r.id;
     update public.review_cases set status = 'Cleared', decided_at = now(), decided_by = auth.uid(), note = v_note where id = c.id;
   else
@@ -589,6 +624,6 @@ $$;
 revoke all on function public.is_reviewer(), public.flag_weight(text, text), public.mk_flag(text, text, text),
   public.edit_distance(text, text), public.name_norm(text), public.same_name(text, text), public.phash_bits(bit, bit),
   public.list_review_cases(), public.get_review_case(uuid), public.decide_review(uuid, text, text),
-  public.submit_request(jsonb), public.report_request(jsonb), public.record_round(uuid, jsonb, jsonb) from public, anon;
+  public.submit_request(jsonb), public.appeal_request(uuid, text), public.report_request(jsonb), public.record_round(uuid, jsonb, jsonb) from public, anon;
 grant execute on function public.is_reviewer(), public.list_review_cases(), public.get_review_case(uuid), public.decide_review(uuid, text, text),
-  public.submit_request(jsonb), public.report_request(jsonb), public.record_round(uuid, jsonb, jsonb) to authenticated;
+  public.submit_request(jsonb), public.appeal_request(uuid, text), public.report_request(jsonb), public.record_round(uuid, jsonb, jsonb) to authenticated;

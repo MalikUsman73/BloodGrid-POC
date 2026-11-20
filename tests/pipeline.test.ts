@@ -487,14 +487,51 @@ describe('scam reports from donors', () => {
 });
 
 describe('document fingerprints and review', () => {
-  it('refuses a look-alike file: not byte-identical, but its picture hash is within a few bits', async () => {
+  it('rejects a look-alike file, saves it closed with the reasons, and still refuses a reused one outright', async () => {
     await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0' });
-    const error = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' }).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(RequestRefusedError);
-    expect((error as RequestRefusedError).flags.map((f) => f.code)).toContain('document-lookalike');
+    const rej = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' });
+    expect(rej.verification).toBe('Rejected');
+    expect(rej.flags.map((f) => f.code)).toContain('document-lookalike');
+    const saved = (await repo.getRequest(rej.id))!;
+    expect(saved).toMatchObject({ verification: 'Rejected', status: 'Cancelled', appealNote: null });
+    await expect(round(rej.id)).rejects.toThrow();
     // An unrelated picture is fine.
     const ok = await submit({ patientId: (await patient()).id, pHash: '0f0f0f0f0f0f0f0f' });
     expect(ok.flags.map((f) => f.code)).not.toContain('document-lookalike');
+  });
+
+  it('lets the seeker appeal a look-alike rejection once; a reviewer clears or refuses it', async () => {
+    await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0' });
+    const rej = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' });
+    await expect(repo.appealRequest(rej.id, 'too short')).rejects.toThrow(/10 to 500/);
+    await repo.appealRequest(rej.id, 'This is a new photo of my own prescription paper.');
+    expect(await repo.getRequest(rej.id)).toMatchObject({ verification: 'Review', status: 'Awaiting response', review: 'Open' });
+    await expect(repo.appealRequest(rej.id, 'Trying to appeal a second time.')).rejects.toThrow(/Only a rejected|already/);
+    await expect(round(rej.id)).rejects.toThrow(/review/);
+
+    await auth.signOut();
+    await auth.signIn(DEMO_REVIEWER.email, DEMO_REVIEWER.password);
+    const [c] = await repo.listReviewCases();
+    expect(c).toMatchObject({ source: 'Appeal', status: 'Open' });
+    expect(c.reason).toMatch(/new photo of my own/);
+    await repo.decideReview(c.id, 'Clear', 'Compared with the earlier request; same patient.');
+    await auth.signOut();
+    await auth.signIn('r@example.com', 'secret123');
+    expect(await repo.getRequest(rej.id)).toMatchObject({ verification: 'Verified', review: 'Cleared' });
+    expect((await round(rej.id)).status).toBe('Awaiting response');
+  });
+
+  it('closes the request when a reviewer refuses the appeal', async () => {
+    await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0' });
+    const rej = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' });
+    await repo.appealRequest(rej.id, 'I attached the right paper, honest.');
+    await auth.signOut();
+    await auth.signIn(DEMO_REVIEWER.email, DEMO_REVIEWER.password);
+    const [c] = await repo.listReviewCases();
+    await repo.decideReview(c.id, 'Refuse', 'The earlier request used the same paper.');
+    await auth.signOut();
+    await auth.signIn('r@example.com', 'secret123');
+    expect(await repo.getRequest(rej.id)).toMatchObject({ status: 'Cancelled', review: 'Refused' });
   });
 
   it('does not count the same account re-using its own file for the same patient as a look-alike', async () => {

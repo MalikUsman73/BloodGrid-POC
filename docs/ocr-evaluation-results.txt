@@ -1,0 +1,9 @@
+Real Tesseract.js on synthetic prescription images, 30 documents per condition, fixed seed 2026
+
+condition    | patientNa | mrNumber  | doctorNam | pmdcNumbe | hospitalI | issuedOn  | bloodGrou | unitsPres | honest mismatch | mean confidence
+(each field: % read exactly right / read but wrong / not read)
+clean scan   | 93/7/0    | 100/0/0   | 97/3/0    | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   |     0%           | 92
+phone photo  | 97/3/0    | 100/0/0   | 97/3/0    | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   |     0%           | 93
+poor photo   | 80/7/13   | 100/0/0   | 93/7/0    | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   |     0%           | 89
+
+Printed Arial-style text on a white page; handwriting, stamps and coloured paper are not covered.

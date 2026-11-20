@@ -16,6 +16,7 @@
     "test:db": "bash scripts/test-db.sh",
     "benchmark": "tsx scripts/benchmark.ts",
     "evaluate:fraud": "tsx scripts/evaluate-fraud.ts",
+    "evaluate:ocr": "tsx scripts/evaluate-ocr.ts",
     "seed:generate": "tsx scripts/generate-seed.ts"
   },
   "dependencies": {
