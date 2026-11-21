@@ -354,9 +354,10 @@ reset role;
 select set_config('request.jwt.claim.sub', :'Q', false);
 set role authenticated;
 
--- One typed value the document contradicts (40) goes ahead as Unverified and is flagged with the reason.
+-- One typed value the document contradicts (units, 40) goes ahead as Unverified and is flagged with the reason.
+-- A contradicted blood group or doctor number weighs 60 and is held for review (checked below).
 select pg_temp.mk(:'q2', 1, 'Urgent', 'A+', repeat('5', 64), '10234-P', jsonb_build_object('confidence', 88, 'engine', 'test', 'fields',
-  jsonb_build_object('bloodGroup', 'B+', 'unitsPrescribed', 1, 'pmdcNumber', '10234-P', 'issuedOn', current_date::text))) as qres2 \gset
+  jsonb_build_object('bloodGroup', 'A+', 'unitsPrescribed', 3, 'pmdcNumber', '10234-P', 'issuedOn', current_date::text))) as qres2 \gset
 select (:'qres2'::jsonb ->> 'verification') = 'Unverified' and (:'qres2'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-mismatch' as ok \gset
 \if :ok \echo one mismatch is unverified \else \echo FAIL expected Unverified with ocr-mismatch :qres2 \quit \endif
 select public.cancel_request((:'qres2'::jsonb ->> 'id')::uuid);
@@ -366,6 +367,7 @@ select pg_temp.mk(:'q3', 1, 'Urgent', 'A+', repeat('6', 64), '10234-P', jsonb_bu
 select (:'qres3'::jsonb ->> 'verification') = 'Verified' and (:'qres3'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-unread' as ok \gset
 \if :ok \echo poor read asks for a clearer file \else \echo FAIL expected ocr-unread :qres3 \quit \endif
 select public.cancel_request((:'qres3'::jsonb ->> 'id')::uuid);
+
 
 -- No server confirmation of the hash: it still goes ahead, but only as Unverified.
 select pg_temp.mk(:'q4', 1, 'Urgent', 'A+', repeat('7', 63) || '1', '10234-P', null, null, false) as qres4 \gset
@@ -524,4 +526,22 @@ do $$ begin
   begin perform public.submit_request('{}'); assert false; exception when insufficient_privilege then null; end;
 end $$;
 reset role;
+-- ---------- hardening: heavy weights ----------
+-- Account Q has raised five or more requests today (the burst flag now weighs 60), and the document contradicts
+-- the blood group (also 60): together over the line, so the request is refused, with both reasons.
+select set_config('request.jwt.claim.sub', :'Q', false);
+set role authenticated;
+select (public.save_patient('{"full_name":"Quinn Pat Five","mr_number":"CGH-9105","hospital_id":"H-CGH","blood_group":"A+","birth_year":1984}')).id as q5 \gset
+do $$ begin
+  begin
+    perform pg_temp.mk((select id from public.patients where mr_number = 'CGH-9105'), 1, 'Urgent', 'A+', repeat('8', 64), '10234-P',
+      jsonb_build_object('confidence', 90, 'engine', 'test', 'fields',
+        jsonb_build_object('bloodGroup', 'B+', 'unitsPrescribed', 1, 'pmdcNumber', '10234-P', 'issuedOn', current_date::text)));
+    assert false, 'heavy flags accepted';
+  exception when sqlstate 'P0001' then
+    assert sqlerrm like 'refused:%request-burst%' and sqlerrm like 'refused:%ocr-mismatch%', sqlerrm;
+  end;
+end $$;
+reset role;
+\echo heavy weights ok
 \echo ALL SQL CHECKS PASSED

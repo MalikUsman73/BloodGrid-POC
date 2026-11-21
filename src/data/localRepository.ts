@@ -348,7 +348,7 @@ export class LocalRepository implements Repository {
     return toPatient(p);
   }
 
-  private history(me: string, patient: LocalPatient, hash: string, pHash: string | null): RequestHistory {
+  private history(me: string, patient: LocalPatient, hash: string, pHash: string | null, pmdc: string): RequestHistory {
     const now = this.clock();
     return {
       nearDuplicateUses: pHash
@@ -362,6 +362,9 @@ export class LocalRepository implements Repository {
         .filter((p) => p.hospitalId === patient.hospitalId && p.mrNumber === patient.mrNumber)
         .map((p) => p.bloodGroup),
       requestsLast24h: this.requests.filter((r) => r.requesterId === me && Date.parse(r.createdAt) > now - DAY).length,
+      doctorAccountsLast24h: new Set(this.requests
+        .filter((r) => r.requesterId !== me && r.prescription.pmdcNumber === pmdc && Date.parse(r.createdAt) > now - DAY)
+        .map((r) => r.requesterId)).size,
       openForPatient: this.requests.filter((r) => r.patientId === patient.id && !r.archived && OPEN.includes(r.status)).length,
       accountFlagged: this.flagged.has(me),
     };
@@ -378,7 +381,7 @@ export class LocalRepository implements Repository {
     }
     const pHash = isPHash(doc.pHash) ? doc.pHash : null;
     const request = { patient, prescription: input.prescription, units: input.units, urgency: input.urgency, reading: input.reading ?? null };
-    const history = this.history(me, patient, doc.hash, pHash);
+    const history = this.history(me, patient, doc.hash, pHash, input.prescription.pmdcNumber.trim().toUpperCase());
     const now = new Date(this.clock());
     const errors = validateRequest(request, history, now);
     if (Object.keys(errors).length > 0) throw new RequestRejectedError(errors);

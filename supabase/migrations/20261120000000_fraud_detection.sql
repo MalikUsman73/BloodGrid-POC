@@ -58,14 +58,15 @@ create function public.flag_weight(p_code text, p_severity text) returns int
 language sql immutable set search_path = '' as $$
   select coalesce(
     (jsonb_build_object('document-reused',100,'document-lookalike',100,'patient-group-conflict',100,'account-flagged',100,
-       'ocr-mismatch',40,'doctor-name-mismatch',30,'unregistered-doctor',30,'hospital-mismatch',25,'request-burst',25,
+       'ocr-mismatch',40,'doctor-name-mismatch',30,'unregistered-doctor',30,'hospital-mismatch',25,'request-burst',25,'doctor-burst',30,
        'hash-unconfirmed',25,'ocr-unread',20,'stale-prescription',15,'ocr-skipped',5,'many-units',10,'doctor-elsewhere',10) ->> p_code)::int,
     case p_severity when 'high' then 100 when 'medium' then 25 else 10 end);
 $$;
 
-create function public.mk_flag(p_code text, p_severity text, p_message text) returns jsonb
+create function public.mk_flag(p_code text, p_severity text, p_message text, p_weight int default null) returns jsonb
 language sql immutable set search_path = '' as $$
-  select jsonb_build_object('code', p_code, 'severity', p_severity, 'message', p_message, 'weight', public.flag_weight(p_code, p_severity));
+  select jsonb_build_object('code', p_code, 'severity', p_severity, 'message', p_message,
+                            'weight', coalesce(p_weight, public.flag_weight(p_code, p_severity)));
 $$;
 
 create function public.edit_distance(a text, b text) returns int
@@ -236,6 +237,7 @@ declare
   v_uses int;
   v_near int;
   v_recent int;
+  v_doctor_accts int;
   v_score int;
   v_conf int;
   v_unread int := 0;
@@ -353,7 +355,16 @@ begin
   end if;
   select count(*) into v_recent from public.blood_requests where requester_id = auth.uid() and created_at > now() - interval '24 hours';
   if v_recent >= 3 then
-    v_flags := v_flags || public.mk_flag('request-burst', 'medium', format('This account raised %s requests in the last 24 hours.', v_recent));
+    -- Five or more earlier requests in a day is an attack, not a nuisance: the weight alone reaches the review line (60).
+    v_flags := v_flags || public.mk_flag('request-burst', 'medium', format('This account raised %s requests in the last 24 hours.', v_recent),
+      case when v_recent >= 5 then 60 end);
+  end if;
+  select count(distinct br.requester_id) into v_doctor_accts
+    from public.prescriptions pr join public.blood_requests br on br.id = pr.request_id
+   where pr.pmdc_number = v_pmdc and br.requester_id <> auth.uid() and br.created_at > now() - interval '24 hours';
+  if v_doctor_accts >= 3 then
+    v_flags := v_flags || public.mk_flag('doctor-burst', 'medium',
+      format('PMDC number %s was used by %s other accounts in the last 24 hours.', v_pmdc, v_doctor_accts));
   end if;
   if v_age > 7 then
     v_flags := v_flags || public.mk_flag('stale-prescription', 'medium', format('The prescription is %s days old.', v_age));
@@ -379,7 +390,9 @@ begin
 
   -- OCR cross-check. The reading came from the browser, so it is advisory: it is recorded and compared with the typed values.
   if v_reading is null or jsonb_typeof(v_fields) <> 'object' then
-    v_flags := v_flags || public.mk_flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.');
+    -- A photo could have been read in the browser, so skipping it costs more than a PDF, which is never read there.
+    v_flags := v_flags || public.mk_flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.',
+      case when v_rx ->> 'file_type' in ('image/jpeg','image/png') then 20 end);
   else
     v_conf := coalesce((v_reading ->> 'confidence')::numeric, 0)::int;
     v_unread := (case when v_fields ->> 'bloodGroup' is null then 1 else 0 end)
@@ -391,20 +404,20 @@ begin
     else
       if v_fields ->> 'bloodGroup' is not null and v_fields ->> 'bloodGroup' <> v_rx ->> 'blood_group' then
         v_flags := v_flags || public.mk_flag('ocr-mismatch', 'medium',
-          format('Blood group: you entered %s, the document appears to say %s.', v_rx ->> 'blood_group', v_fields ->> 'bloodGroup'));
+          format('Blood group: you entered %s, the document appears to say %s.', v_rx ->> 'blood_group', v_fields ->> 'bloodGroup'), 60);
       end if;
       if v_fields ->> 'unitsPrescribed' is not null and (v_fields ->> 'unitsPrescribed')::int <> v_prescribed then
         v_flags := v_flags || public.mk_flag('ocr-mismatch', 'medium',
-          format('Units: you entered %s, the document appears to say %s.', v_prescribed, v_fields ->> 'unitsPrescribed'));
+          format('Units: you entered %s, the document appears to say %s.', v_prescribed, v_fields ->> 'unitsPrescribed'), 40);
       end if;
       if v_fields ->> 'pmdcNumber' is not null
          and regexp_replace(upper(v_fields ->> 'pmdcNumber'), '[^A-Z0-9]', '', 'g') <> regexp_replace(v_pmdc, '[^A-Z0-9]', '', 'g') then
         v_flags := v_flags || public.mk_flag('ocr-mismatch', 'medium',
-          format('PMDC number: you entered %s, the document appears to say %s.', v_pmdc, v_fields ->> 'pmdcNumber'));
+          format('PMDC number: you entered %s, the document appears to say %s.', v_pmdc, v_fields ->> 'pmdcNumber'), 60);
       end if;
       if v_fields ->> 'issuedOn' is not null and v_fields ->> 'issuedOn' <> v_issued::text then
         v_flags := v_flags || public.mk_flag('ocr-mismatch', 'medium',
-          format('Date: you entered %s, the document appears to say %s.', v_issued, v_fields ->> 'issuedOn'));
+          format('Date: you entered %s, the document appears to say %s.', v_issued, v_fields ->> 'issuedOn'), 30);
       end if;
     end if;
   end if;
@@ -621,7 +634,7 @@ begin
 end;
 $$;
 
-revoke all on function public.is_reviewer(), public.flag_weight(text, text), public.mk_flag(text, text, text),
+revoke all on function public.is_reviewer(), public.flag_weight(text, text), public.mk_flag(text, text, text, int),
   public.edit_distance(text, text), public.name_norm(text), public.same_name(text, text), public.phash_bits(bit, bit),
   public.list_review_cases(), public.get_review_case(uuid), public.decide_review(uuid, text, text),
   public.submit_request(jsonb), public.appeal_request(uuid, text), public.report_request(jsonb), public.record_round(uuid, jsonb, jsonb) from public, anon;

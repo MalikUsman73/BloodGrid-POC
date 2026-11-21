@@ -28,6 +28,17 @@ export const MAX_FILE_BYTES = 5 * 1024 * 1024;
 export const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'] as const;
 /** Requests by one account in 24 hours before the account is flagged. */
 export const BURST_LIMIT = 3;
+/** This many earlier requests in 24 hours is no longer a nuisance but an attack: the request is held for review. */
+export const BURST_REVIEW_LIMIT = 5;
+/** One doctor's number used by this many other accounts within 24 hours is suspicious. */
+export const DOCTOR_ACCOUNT_LIMIT = 3;
+/**
+ * A typed value the document contradicts. The blood group and the doctor's number are what a forger most
+ * wants to change, so each alone holds the request for review; units and date go ahead as unverified.
+ */
+export const MISMATCH_WEIGHT: Record<string, number> = { bloodGroup: 60, pmdcNumber: 60, unitsPrescribed: 40, issuedOn: 30 };
+/** A photo whose OCR was skipped could have been read, so skipping it costs more than a PDF, which is never read in the browser. */
+export const OCR_SKIPPED_IMAGE_WEIGHT = 20;
 export const MAX_UNITS = 4;
 /** Donors who must report an account's requests for fraud or payment demands before the account is flagged. */
 export const FRAUD_REPORT_LIMIT = 2;
@@ -96,6 +107,8 @@ export interface RequestHistory {
   patientGroups: BloodGroup[];
   /** Requests this account raised in the last 24 hours. */
   requestsLast24h: number;
+  /** Other accounts that used this PMDC number on a request in the last 24 hours. */
+  doctorAccountsLast24h?: number;
   /** Open requests for the same patient. */
   openForPatient: number;
   /** The account was flagged after fraud reports from several donors. */
@@ -123,6 +136,7 @@ export type FlagCode =
   | 'patient-group-conflict'
   | 'account-flagged'
   | 'request-burst'
+  | 'doctor-burst'
   | 'stale-prescription'
   | 'unregistered-doctor'
   | 'doctor-elsewhere'
@@ -153,6 +167,7 @@ export const FLAG_WEIGHT: Partial<Record<FlagCode, number>> = {
   'unregistered-doctor': 30,
   'hospital-mismatch': 25,
   'request-burst': 25,
+  'doctor-burst': 30,
   'hash-unconfirmed': 25,
   'ocr-unread': 20,
   'stale-prescription': 15,
@@ -259,7 +274,11 @@ export function detectFlags(input: RequestInput, history: RequestHistory = NO_HI
     flags.push(flag('account-flagged', 'high', 'This account was flagged after a review of earlier requests.'));
   }
   if (history.requestsLast24h >= BURST_LIMIT) {
-    flags.push(flag('request-burst', 'medium', `This account raised ${history.requestsLast24h} requests in the last 24 hours.`));
+    flags.push(flag('request-burst', 'medium', `This account raised ${history.requestsLast24h} requests in the last 24 hours.`,
+      history.requestsLast24h >= BURST_REVIEW_LIMIT ? REVIEW_FROM : undefined));
+  }
+  if ((history.doctorAccountsLast24h ?? 0) >= DOCTOR_ACCOUNT_LIMIT) {
+    flags.push(flag('doctor-burst', 'medium', `PMDC number ${rx.pmdcNumber.trim().toUpperCase()} was used by ${history.doctorAccountsLast24h} other accounts in the last 24 hours.`));
   }
   if (isDate(rx.issuedOn) && ageDays(rx.issuedOn, now) > PRESCRIPTION_FRESH_DAYS) {
     flags.push(flag('stale-prescription', 'medium', `The prescription is ${ageDays(rx.issuedOn, now)} days old.`));
@@ -284,7 +303,9 @@ export function detectFlags(input: RequestInput, history: RequestHistory = NO_HI
 
   const reading = input.reading;
   if (!reading) {
-    flags.push(flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.'));
+    const isPhoto = rx.document?.type === 'image/png' || rx.document?.type === 'image/jpeg';
+    flags.push(flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.',
+      isPhoto ? OCR_SKIPPED_IMAGE_WEIGHT : undefined));
   } else {
     const typed: TypedFields = {
       patientName: p.fullName, mrNumber: p.mrNumber, doctorName: rx.doctorName, pmdcNumber: rx.pmdcNumber,
@@ -298,7 +319,7 @@ export function detectFlags(input: RequestInput, history: RequestHistory = NO_HI
       flags.push(flag('ocr-unread', 'medium', 'The document was too unclear to check against the details entered. A clearer photo would help.'));
     } else {
       for (const m of mismatches(scored)) {
-        flags.push(flag('ocr-mismatch', 'medium', `${m.label}: you entered ${m.typed}, the document appears to say ${m.read}.`));
+        flags.push(flag('ocr-mismatch', 'medium', `${m.label}: you entered ${m.typed}, the document appears to say ${m.read}.`, MISMATCH_WEIGHT[m.field]));
       }
     }
   }

@@ -232,3 +232,45 @@ Keep the reviewer as the person who decides cases, and add an admin above them w
 7. Reports from donors: grouped by account so repeat reports are easy to see.
 
 **Order to build in**: accounts with roles and the audit log first, then the dashboard, then reference data, then editable settings. Settings come last because a wrong weight changes who is refused.
+
+## 13. Attack testing and hardening (2026-11-21)
+
+Rizwan asked whether the checks give real protection. `tests/adversarial.test.ts` (19 tests) runs concrete attacks through the app's own request code. Before any change, 13 of the 19 were caught and 6 were not.
+
+| # | Attack | Result |
+| --- | --- | --- |
+| 1 | One scanned prescription used by a second account | Refused |
+| 2 | One account reusing its prescription for another patient | Refused |
+| 3 | A re-photographed copy (different bytes, same picture) | Rejected, appealable |
+| 4 | Document says another blood group than the one typed | Was Unverified; now Review |
+| 5 | Document shows a different PMDC number than the one typed | Was Unverified; now Review |
+| 6 | More units typed than the document shows | Unverified |
+| 7 | Invented doctor number | Unverified, donors see the warning |
+| 8 | Real doctor's number, different name | Unverified |
+| 9 | Invented doctor, stale date and a units mismatch together | Review |
+| 9b | Group and doctor number both contradicted, invented doctor | Refused |
+| 10 | Skipping OCR on a photo so nothing is cross-checked | Was almost free (5); now 20 |
+| 11 | Expired, future-dated and over-quantity prescriptions | Not accepted |
+| 12 | Prescription blood group differs from the patient record | Not accepted |
+| 13 | Another account claims the same record number with a different group | Refused, and the message leaks nothing |
+| 14 | Spamming requests | Was Unverified at any volume; now the fifth earlier request in a day weighs 60 |
+| 15 | One doctor's number used by many accounts in a day | Was not detected; new `doctor-burst` flag (30) from the fourth account |
+| 16 | Account a reviewer confirmed as fraud raises another request | Refused |
+| 17 | Second request for a patient who already has one open | Not accepted |
+| 18 | Blurry photo | Asked to retake, never fraud |
+
+Changes made to the logic (TypeScript and SQL kept identical, with SQL checks for them):
+
+- A contradicted blood group or PMDC number now weighs 60 and holds the request for review on its own; units weigh 40 and the date 30. These are the fields a forger most wants to change.
+- Request bursts: three or more earlier requests in a day still weigh 25; five or more weigh 60.
+- New flag `doctor-burst` (30): three or more other accounts used the same PMDC number in 24 hours.
+- OCR skipped on a photo weighs 20 instead of 5. Alone it still goes ahead, so a failed OCR download never blocks an honest request, but it now adds up with other signals. A PDF is never read in the browser, so it keeps 5.
+
+What these checks cannot catch (stated plainly):
+
+- A forged prescription written for a real, registered doctor with details typed to match. The PMDC registry here is a ten-doctor synthetic sample, so a real lookup is the missing control (see section 11).
+- A browser that sends a made-up OCR reading equal to the typed values. OCR runs in the browser, so it is advisory. The real fix is reading the stored file on the server, which needs an OCR service or a vision model behind the Edge Function.
+- A first-time forged document with a new picture. Duplicate detection only finds reuse.
+- A genuine request with a mistyped detail may be sent to review. The false-review rate on real documents is unknown until there is real data.
+
+So the system gives strong protection against reuse, re-photographing, careless forgery, volume abuse and the reuse of another person's record, and weak protection against a careful one-off forgery. A reviewer calling the hospital (section 11.2) is the control for those.
