@@ -4,6 +4,7 @@ import { AuthError, type AuthService, type Profile, type Role, type SignUpInput,
 function translate(error: SbAuthError | { message: string; status?: number }): AuthError {
   const m = error.message.toLowerCase();
   if (m.includes('invalid login')) return new AuthError('invalid-credentials', 'That email and password do not match an account.');
+  if (m.includes('banned')) return new AuthError('suspended', 'This account has been suspended. Contact the BloodGrid team.');
   if (m.includes('not confirmed')) return new AuthError('email-not-confirmed', 'Confirm your email first. We sent you a link when you signed up.');
   if (m.includes('already registered') || m.includes('already been registered')) {
     return new AuthError('email-taken', 'An account with this email already exists. Sign in instead.');
@@ -23,8 +24,10 @@ export class SupabaseAuth implements AuthService {
   constructor(private readonly client: SupabaseClient) {}
 
   private async profileOf(user: User): Promise<Profile | null> {
-    const { data, error } = await this.client.from('profiles').select('role, full_name').eq('id', user.id).maybeSingle();
+    const { data, error } = await this.client.from('profiles').select('role, full_name, suspended').eq('id', user.id).maybeSingle();
     if (error || !data) return null;
+    // A suspended account is signed out on its next check, even with a session that has not expired yet.
+    if (data.suspended) return null;
     return { id: user.id, email: user.email ?? '', role: data.role as Role, fullName: String(data.full_name) };
   }
 
@@ -62,7 +65,7 @@ export class SupabaseAuth implements AuthService {
     const profile = await this.profileOf(data.user);
     if (!profile) {
       await this.client.auth.signOut();
-      throw new AuthError('unknown', 'This account has no profile. Contact support.');
+      throw new AuthError('unknown', 'This account has no profile or has been suspended. Contact support.');
     }
     return profile;
   }

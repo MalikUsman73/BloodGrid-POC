@@ -7,6 +7,10 @@ const SESSION = 'bloodgrid.demo-session.v1';
 /** The demo reviewer. Reviewer accounts are never created by sign-up; in the database one is set up by the project owner. */
 export const DEMO_REVIEWER = { email: 'reviewer@bloodgrid.demo', password: 'ReviewDemo1!' };
 const REVIEWER_ID = 'demo-reviewer';
+/** The demo administrator. Like the reviewer, never created by sign-up; in the database the project owner sets one up in SQL. */
+export const DEMO_ADMIN = { email: 'admin@bloodgrid.demo', password: 'AdminDemo1!' };
+const ADMIN_ID = 'demo-admin';
+const BUILT_IN_SINCE = '2026-01-01T00:00:00.000Z';
 
 interface Account {
   id: string;
@@ -15,6 +19,8 @@ interface Account {
   fullName: string;
   passwordHash: string;
   donor?: SignUpInput['donor'];
+  createdAt?: string;
+  suspended?: boolean;
 }
 
 async function hash(text: string): Promise<string> {
@@ -44,14 +50,26 @@ export class LocalAuth implements AuthService {
       if (a.role === 'donor' && a.donor) {
         repo.registerDonor(a.id, { group: a.donor.bloodGroup, sector: a.donor.sector, lastDonation: a.donor.lastDonation });
       }
+      repo.registerAccount(a.id, { email: a.email, fullName: a.fullName, role: a.role, createdAt: a.createdAt ?? BUILT_IN_SINCE });
+      if (a.suspended) repo.markSuspended(a.id);
     }
-    repo.registerReviewer(REVIEWER_ID);
+    repo.registerReviewer(REVIEWER_ID, { email: DEMO_REVIEWER.email, fullName: 'Demo reviewer', createdAt: BUILT_IN_SINCE });
+    repo.registerAdmin(ADMIN_ID, { email: DEMO_ADMIN.email, fullName: 'Demo admin', createdAt: BUILT_IN_SINCE });
+    // An administrator's role change or suspension is kept with the stored demo account.
+    repo.onAccountChange = (id, change) => {
+      const a = this.accounts.find((x) => x.id === id);
+      if (!a) return;
+      if (change.role) a.role = change.role;
+      if (change.suspended !== undefined) a.suspended = change.suspended;
+      this.save();
+    };
     const sessionId = this.storage?.getItem(SESSION);
     repo.setUser(this.find(sessionId)?.id ?? null);
   }
 
   private find(id: string | null | undefined): Account | undefined {
     if (id === REVIEWER_ID) return { id: REVIEWER_ID, email: DEMO_REVIEWER.email, role: 'reviewer', fullName: 'Demo reviewer', passwordHash: '' };
+    if (id === ADMIN_ID) return { id: ADMIN_ID, email: DEMO_ADMIN.email, role: 'admin', fullName: 'Demo admin', passwordHash: '' };
     return this.accounts.find((a) => a.id === id);
   }
 
@@ -64,7 +82,7 @@ export class LocalAuth implements AuthService {
   }
 
   private profile(a: Account): Profile {
-    return { id: a.id, email: a.email, role: a.role, fullName: a.fullName };
+    return { id: a.id, email: a.email, role: this.repo.accountRole(a.id) ?? a.role, fullName: a.fullName };
   }
 
   private emit(p: Profile | null) {
@@ -85,7 +103,7 @@ export class LocalAuth implements AuthService {
 
   async current() {
     const a = this.find(this.storage?.getItem(SESSION));
-    return a ? this.profile(a) : null;
+    return a && !this.repo.isSuspended(a.id) ? this.profile(a) : null;
   }
 
   async signUp(input: SignUpInput): Promise<SignUpResult> {
@@ -101,6 +119,7 @@ export class LocalAuth implements AuthService {
       fullName: input.fullName.trim(),
       passwordHash: await hash(input.password),
       donor: input.role === 'donor' ? input.donor : undefined,
+      createdAt: new Date().toISOString(),
     };
     if (account.role === 'donor' && account.donor) {
       this.repo.registerDonor(account.id, {
@@ -108,6 +127,7 @@ export class LocalAuth implements AuthService {
       });
     }
     this.accounts.push(account);
+    this.repo.registerAccount(account.id, { email, fullName: account.fullName, role: account.role, createdAt: account.createdAt as string });
     this.save();
     return { status: 'signed-in', profile: this.start(account) };
   }
@@ -116,10 +136,14 @@ export class LocalAuth implements AuthService {
     if (email.trim().toLowerCase() === DEMO_REVIEWER.email && password === DEMO_REVIEWER.password) {
       return this.start(this.find(REVIEWER_ID) as Account);
     }
+    if (email.trim().toLowerCase() === DEMO_ADMIN.email && password === DEMO_ADMIN.password) {
+      return this.start(this.find(ADMIN_ID) as Account);
+    }
     const a = this.accounts.find((x) => x.email === email.trim().toLowerCase());
     if (!a || a.passwordHash !== (await hash(password))) {
       throw new AuthError('invalid-credentials', 'That email and password do not match an account.');
     }
+    if (this.repo.isSuspended(a.id)) throw new AuthError('suspended', 'This account has been suspended. Contact the BloodGrid team.');
     return this.start(a);
   }
 

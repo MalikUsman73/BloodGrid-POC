@@ -200,10 +200,10 @@ declare
 begin
   perform public.require_admin();
   if p_role not in ('recipient','blood_bank','reviewer','admin') then raise exception 'invalid_role' using errcode = 'P0001'; end if;
-  if char_length(v_note) not between 5 and 300 then raise exception 'invalid_note' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 5 and 300 then raise exception 'admin_note_required' using errcode = 'P0001'; end if;
   if p_user = auth.uid() then raise exception 'own_account' using errcode = 'P0001'; end if;
   select role into v_old from public.profiles where id = p_user for update;
-  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if not found then raise exception 'no_such_record' using errcode = 'P0001'; end if;
   if v_old = 'donor' then raise exception 'donor_account' using errcode = 'P0001'; end if;
   if v_old = p_role then return; end if;
   update public.profiles set role = p_role where id = p_user;
@@ -216,9 +216,9 @@ language plpgsql security definer set search_path = '' as $$
 declare v_note text := btrim(coalesce(p_note, ''));
 begin
   perform public.require_admin();
-  if char_length(v_note) not between 5 and 300 then raise exception 'invalid_note' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 5 and 300 then raise exception 'admin_note_required' using errcode = 'P0001'; end if;
   update public.profiles set flagged = p_flagged where id = p_user;
-  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if not found then raise exception 'no_such_record' using errcode = 'P0001'; end if;
   perform public.log_admin(case when p_flagged then 'flag' else 'unflag' end, 'user', p_user::text, jsonb_build_object('note', v_note));
 end;
 $$;
@@ -234,10 +234,10 @@ declare
   v_note text := btrim(coalesce(p_note, ''));
 begin
   perform public.require_admin();
-  if char_length(v_note) not between 5 and 300 then raise exception 'invalid_note' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 5 and 300 then raise exception 'admin_note_required' using errcode = 'P0001'; end if;
   if p_user = auth.uid() then raise exception 'own_account' using errcode = 'P0001'; end if;
   select role into v_role from public.profiles where id = p_user for update;
-  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if not found then raise exception 'no_such_record' using errcode = 'P0001'; end if;
   if v_role = 'admin' then raise exception 'admin_account' using errcode = 'P0001'; end if;
   update public.profiles set suspended = p_suspended where id = p_user;
   update auth.users set banned_until = case when p_suspended then 'infinity'::timestamptz else null end where id = p_user;
@@ -260,9 +260,9 @@ declare
   v_note text := btrim(coalesce(p_note, ''));
 begin
   perform public.require_admin();
-  if char_length(v_note) not between 5 and 300 then raise exception 'invalid_note' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 5 and 300 then raise exception 'admin_note_required' using errcode = 'P0001'; end if;
   select * into r from public.blood_requests where id = p_id and not archived for update;
-  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if not found then raise exception 'no_such_record' using errcode = 'P0001'; end if;
   if r.status = 'Cancelled' then raise exception 'already_closed' using errcode = 'P0001'; end if;
   if exists (select 1 from public.request_donors where request_id = p_id and state = 'Donated') then
     raise exception 'already_donated' using errcode = 'P0001';
@@ -279,9 +279,9 @@ declare
   v_note text := btrim(coalesce(p_note, ''));
 begin
   perform public.require_admin();
-  if char_length(v_note) not between 5 and 300 then raise exception 'invalid_note' using errcode = 'P0001'; end if;
+  if char_length(v_note) not between 5 and 300 then raise exception 'admin_note_required' using errcode = 'P0001'; end if;
   update public.donors set available = p_available where id = p_id returning code into v_code;
-  if not found then raise exception 'not_found' using errcode = 'P0001'; end if;
+  if not found then raise exception 'no_such_record' using errcode = 'P0001'; end if;
   perform public.log_admin('donor-availability', 'donor', v_code, jsonb_build_object('available', p_available, 'note', v_note));
 end;
 $$;
@@ -297,9 +297,9 @@ declare
   v_new boolean;
 begin
   perform public.require_admin();
-  if char_length(v_name) not between 3 and 80 then raise exception 'invalid_name' using errcode = 'P0001'; end if;
-  if v_kind not in ('Government','Non-profit','Hospital') then raise exception 'invalid_kind' using errcode = 'P0001'; end if;
-  if not exists (select 1 from public.sectors where id = v_sector) then raise exception 'invalid_sector' using errcode = 'P0001'; end if;
+  if char_length(v_name) not between 3 and 80 then raise exception 'invalid_bank_name' using errcode = 'P0001'; end if;
+  if v_kind not in ('Government','Non-profit','Hospital') then raise exception 'invalid_bank_kind' using errcode = 'P0001'; end if;
+  if not exists (select 1 from public.sectors where id = v_sector) then raise exception 'invalid_bank_sector' using errcode = 'P0001'; end if;
   if v_id = '' then
     v_id := 'BB-' || upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 6));
     v_new := true;

@@ -3,17 +3,27 @@ import { NEAR_DUPLICATE_BITS, compareFields, hammingHex, isPHash, type TypedFiel
 import {
   CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, isAppealable, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
   responseDeadline, riskScore, validatePatient, validateRequest,
-  type Flag, type PatientInput, type RequestHistory,
+  BLOOD_BANKS, type BloodBank, type Flag, type PatientInput, type RequestHistory,
 } from '../workflow';
+import type { Role } from '../auth/types';
 import { daysSince } from './dates';
-import { sectorDistanceKm } from './sectors';
+import { SECTORS, sectorDistanceKm } from './sectors';
 import { generateDonors, type DonorRow } from './synthetic';
 import {
   REPORT_KINDS,
   DonorUnavailableError,
   RequestRefusedError,
   RequestRejectedError,
+  type AdminAction,
+  type AdminBank,
+  type AdminDonor,
+  type AdminMatchAudit,
+  type AdminOverview,
+  type AdminReport,
+  type AdminRequest,
+  type AdminUser,
   type AuditRow,
+  type BankInput,
   type DonorOffer,
   type DonorProfile,
   type DonorState,
@@ -32,6 +42,7 @@ import {
   type ReviewSource,
   type ReviewStatus,
   type RoundInput,
+  type StaffRole,
   type SubmitResult,
   type Verification,
 } from './types';
@@ -111,6 +122,14 @@ interface LocalReport {
   createdAt: string;
 }
 
+/** What the repository knows about an account: the auth service tells it, so the admin screens can list people. */
+export interface LocalAccountInfo {
+  email: string;
+  fullName: string;
+  role: Role;
+  createdAt: string;
+}
+
 export interface LocalDonorSeed {
   group: BloodGroup;
   sector: string;
@@ -142,6 +161,15 @@ export class LocalRepository implements Repository {
   private reviewers = new Set<string>();
   private accounts = new Map<string, string>(); // user id -> donor code
   private flagged = new Set<string>();
+  private profiles = new Map<string, LocalAccountInfo>();
+  private admins = new Set<string>();
+  private bankStaff = new Set<string>();
+  private suspended = new Set<string>();
+  private banks: AdminBank[] = BLOOD_BANKS.map((b) => ({ ...b, active: true }));
+  private actions: AdminAction[] = [];
+  private bankSeq = 1;
+  /** Set by the auth service, so a role change or suspension reaches the stored demo accounts. */
+  onAccountChange: ((userId: string, change: { role?: Role; suspended?: boolean }) => void) | null = null;
   private user: string | null = null;
   private seq = 1001;
   private donorSeq = 1001;
@@ -192,20 +220,66 @@ export class LocalRepository implements Repository {
   }
 
   /** Marks an account as a reviewer. Reviewer accounts are created by the project, never by sign-up. */
-  registerReviewer(userId: string) {
+  registerReviewer(userId: string, info?: Omit<LocalAccountInfo, 'role'>) {
     this.reviewers.add(userId);
+    this.admins.delete(userId);
+    this.bankStaff.delete(userId);
+    this.noteAccount(userId, 'reviewer', info);
+  }
+
+  /** Marks an account as an administrator. Admin accounts are created by the project, never by sign-up. */
+  registerAdmin(userId: string, info?: Omit<LocalAccountInfo, 'role'>) {
+    this.admins.add(userId);
+    this.reviewers.delete(userId);
+    this.bankStaff.delete(userId);
+    this.noteAccount(userId, 'admin', info);
+  }
+
+  /** Records who an account is, for the admin screens. */
+  registerAccount(userId: string, info: LocalAccountInfo) {
+    this.profiles.set(userId, info);
+    if (info.role === 'reviewer') this.reviewers.add(userId);
+    if (info.role === 'admin') this.admins.add(userId);
+    if (info.role === 'blood_bank') this.bankStaff.add(userId);
+  }
+
+  /** Accounts the auth service stored as suspended stay suspended after a reload. */
+  markSuspended(userId: string) {
+    this.suspended.add(userId);
+  }
+
+  /** The role an account currently has, which an administrator may have changed. */
+  accountRole(userId: string): Role | undefined {
+    return this.profiles.get(userId)?.role;
+  }
+
+  isSuspended(userId: string): boolean {
+    return this.suspended.has(userId);
+  }
+
+  private noteAccount(userId: string, role: Role, info?: Omit<LocalAccountInfo, 'role'>) {
+    const known = this.profiles.get(userId);
+    if (info || known) this.profiles.set(userId, { ...(known ?? (info as Omit<LocalAccountInfo, 'role'>)), ...(info ?? {}), role });
   }
 
   // ---------- roles ----------
 
-  private role(): 'donor' | 'recipient' | 'reviewer' | null {
-    if (!this.user) return null;
+  private role(): Role | null {
+    if (!this.user || this.suspended.has(this.user)) return null;
+    if (this.admins.has(this.user)) return 'admin';
     if (this.reviewers.has(this.user)) return 'reviewer';
+    if (this.bankStaff.has(this.user)) return 'blood_bank';
     return this.accounts.has(this.user) ? 'donor' : 'recipient';
   }
 
+  /** Reviewers and administrators work the review queue. */
   private requireReviewer() {
-    if (this.role() !== 'reviewer') throw new Error('Only reviewer accounts can do this.');
+    const role = this.role();
+    if (role !== 'reviewer' && role !== 'admin') throw new Error('Only reviewer accounts can do this.');
+  }
+
+  private requireAdmin() {
+    if (this.role() !== 'admin') throw new Error('Your account cannot do this.');
   }
 
   private requireRecipient(): string {
@@ -769,5 +843,221 @@ export class LocalRepository implements Repository {
     this.release(row.donorId, r.id);
     if (this.covered(r) < r.units) r.status = 'Unfilled';
     this.refresh(r);
+  }
+
+  // ---------- banks and admin ----------
+
+  async listBanks(): Promise<BloodBank[]> {
+    return this.banks.filter((b) => b.active).map(({ id, name, sector, kind }) => ({ id, name, sector, kind }));
+  }
+
+  private log(action: string, targetType: string, targetId: string, detail: Record<string, unknown>) {
+    const who = this.user ? this.profiles.get(this.user)?.fullName ?? '' : '';
+    this.actions.unshift({ id: this.nextId('aa'), adminName: who, action, targetType, targetId, detail, createdAt: this.iso() });
+  }
+
+  private adminNote(note: string): string {
+    const text = note.trim();
+    if (text.length < 5 || text.length > 300) throw new Error('Write a note of 5 to 300 characters for the action log.');
+    return text;
+  }
+
+  private liveRequests() {
+    return this.requests.filter((r) => !r.archived);
+  }
+
+  async adminOverview(): Promise<AdminOverview> {
+    this.sweep();
+    this.requireAdmin();
+    const roleOf = (id: string): Role => this.profiles.get(id)?.role ?? 'recipient';
+    const users = [...this.profiles.keys()];
+    const count = (role: Role) => users.filter((u) => roleOf(u) === role).length;
+    const live = this.liveRequests();
+    const donors = [...this.donors.values()];
+    return {
+      users: {
+        total: users.length, donor: count('donor'), recipient: count('recipient'), bloodBank: count('blood_bank'), reviewer: count('reviewer'),
+        admin: count('admin'), flagged: users.filter((u) => this.flagged.has(u)).length, suspended: this.suspended.size,
+      },
+      donors: { total: donors.length, available: donors.filter((d) => d.available).length, held: donors.filter((d) => d.heldBy !== null).length },
+      requests: {
+        total: live.length,
+        awaiting: live.filter((r) => r.status === 'Awaiting response').length,
+        confirmed: live.filter((r) => r.status === 'Confirmed').length,
+        unfilled: live.filter((r) => r.status === 'Unfilled').length,
+        cancelled: live.filter((r) => r.status === 'Cancelled').length,
+        inReview: live.filter((r) => r.verification === 'Review').length,
+        rejected: live.filter((r) => r.verification === 'Rejected').length,
+        last7Days: live.filter((r) => Date.parse(r.createdAt) > this.clock() - 7 * DAY).length,
+      },
+      review: { open: this.cases.filter((c) => c.status === 'Open').length, decided: this.cases.filter((c) => c.status !== 'Open').length },
+      reportsLast7Days: this.reports.filter((r) => Date.parse(r.createdAt) > this.clock() - 7 * DAY).length,
+      banks: { total: this.banks.length, active: this.banks.filter((b) => b.active).length },
+    };
+  }
+
+  async adminUsers(): Promise<AdminUser[]> {
+    this.sweep();
+    this.requireAdmin();
+    return [...this.profiles.entries()]
+      .map(([id, p]) => ({
+        id, email: p.email, fullName: p.fullName, role: p.role, flagged: this.flagged.has(id), suspended: this.suspended.has(id),
+        createdAt: p.createdAt, requests: this.liveRequests().filter((r) => r.requesterId === id).length,
+        donorCode: this.accounts.get(id) ?? null,
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async adminSetRole(userId: string, role: StaffRole, note: string) {
+    this.sweep();
+    this.requireAdmin();
+    if (!['recipient', 'blood_bank', 'reviewer', 'admin'].includes(role)) throw new Error('Choose a staff role.');
+    const text = this.adminNote(note);
+    if (userId === this.user) throw new Error('You cannot do this to your own account.');
+    const p = this.profiles.get(userId);
+    if (!p) throw new Error('That record no longer exists.');
+    if (p.role === 'donor') throw new Error('A donor account is tied to a donor record, so its role is not changed here.');
+    if (p.role === role) return;
+    this.reviewers.delete(userId);
+    this.admins.delete(userId);
+    this.bankStaff.delete(userId);
+    if (role === 'reviewer') this.reviewers.add(userId);
+    if (role === 'admin') this.admins.add(userId);
+    if (role === 'blood_bank') this.bankStaff.add(userId);
+    this.profiles.set(userId, { ...p, role });
+    this.onAccountChange?.(userId, { role });
+    this.log('set-role', 'user', userId, { from: p.role, to: role, note: text });
+  }
+
+  async adminSetFlagged(userId: string, flagged: boolean, note: string) {
+    this.sweep();
+    this.requireAdmin();
+    const text = this.adminNote(note);
+    if (!this.profiles.has(userId)) throw new Error('That record no longer exists.');
+    if (flagged) this.flagged.add(userId);
+    else this.flagged.delete(userId);
+    this.log(flagged ? 'flag' : 'unflag', 'user', userId, { note: text });
+  }
+
+  async adminSetSuspended(userId: string, suspended: boolean, note: string) {
+    this.sweep();
+    this.requireAdmin();
+    const text = this.adminNote(note);
+    if (userId === this.user) throw new Error('You cannot do this to your own account.');
+    const p = this.profiles.get(userId);
+    if (!p) throw new Error('That record no longer exists.');
+    if (p.role === 'admin') throw new Error('An administrator account cannot be suspended.');
+    if (suspended) {
+      this.suspended.add(userId);
+      const code = this.accounts.get(userId);
+      const donor = code ? this.donors.get(code) : undefined;
+      if (donor) donor.available = false;
+      for (const r of this.liveRequests().filter((x) => x.requesterId === userId && OPEN.includes(x.status))) this.closeRequest(r);
+    } else {
+      this.suspended.delete(userId);
+    }
+    this.onAccountChange?.(userId, { suspended });
+    this.log(suspended ? 'suspend' : 'unsuspend', 'user', userId, { note: text });
+  }
+
+  async adminRequests(): Promise<AdminRequest[]> {
+    this.sweep();
+    this.requireAdmin();
+    return this.liveRequests()
+      .map((r) => ({
+        id: r.id, code: r.code, recipientGroup: r.recipientGroup, units: r.units, urgency: r.urgency, sector: r.sector, status: r.status,
+        verification: r.verification, riskScore: r.riskScore,
+        review: this.cases.filter((c) => c.requestId === r.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.status ?? null,
+        round: r.round, k: r.k, createdAt: r.createdAt, requesterId: r.requesterId, requesterName: this.profiles.get(r.requesterId)?.fullName ?? '',
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async adminCancelRequest(id: string, note: string) {
+    this.sweep();
+    this.requireAdmin();
+    const text = this.adminNote(note);
+    const r = this.requests.find((x) => x.id === id && !x.archived);
+    if (!r) throw new Error('That record no longer exists.');
+    if (r.status === 'Cancelled') throw new Error('This request is already closed.');
+    if (r.rows.some((x) => x.state === 'Donated')) throw new Error('A donation has been confirmed, so this request cannot be cancelled.');
+    this.closeRequest(r);
+    this.log('cancel-request', 'request', r.code, { note: text });
+  }
+
+  async adminDonors(): Promise<AdminDonor[]> {
+    this.sweep();
+    this.requireAdmin();
+    const claimed = new Set(this.accounts.values());
+    return [...this.donors.values()]
+      .map((d) => ({
+        id: d.code, code: d.code, group: d.group, sector: d.sector, lastDonationDate: d.lastDonationDate, available: d.available,
+        accepted: d.accepted, received: d.received, contacts30d: this.contacts30(d), onHold: d.heldBy !== null, hasAccount: claimed.has(d.code),
+      }))
+      .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  }
+
+  async adminSetDonorAvailable(id: string, available: boolean, note: string) {
+    this.sweep();
+    this.requireAdmin();
+    const text = this.adminNote(note);
+    const d = this.donors.get(id);
+    if (!d) throw new Error('That record no longer exists.');
+    d.available = available;
+    this.log('donor-availability', 'donor', d.code, { available, note: text });
+  }
+
+  async adminReports(): Promise<AdminReport[]> {
+    this.sweep();
+    this.requireAdmin();
+    return this.reports
+      .map((x) => ({
+        id: x.id, requestId: x.requestId, requestCode: this.requests.find((r) => r.id === x.requestId)?.code ?? '', kind: x.kind, note: x.note,
+        createdAt: x.createdAt,
+      }))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async adminMatchAudit(): Promise<AdminMatchAudit[]> {
+    this.sweep();
+    this.requireAdmin();
+    return this.liveRequests()
+      .filter((r) => r.audit)
+      .map((r) => {
+        const a = r.audit as AuditRow;
+        return {
+          id: `audit-${r.id}`, requestCode: r.code, algorithm: a.algorithm, engineVersion: a.engineVersion, poolSize: a.poolSize,
+          eligibleSize: a.eligibleSize, frontSize: a.frontSize, evaluated: a.evaluated, shortlisted: a.shortlisted, createdAt: r.createdAt,
+        };
+      })
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async adminActions(): Promise<AdminAction[]> {
+    this.requireAdmin();
+    return [...this.actions];
+  }
+
+  async adminBanks(): Promise<AdminBank[]> {
+    this.requireAdmin();
+    return [...this.banks].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async adminSaveBank(input: BankInput): Promise<string> {
+    this.requireAdmin();
+    const name = input.name.trim();
+    if (name.length < 3 || name.length > 80) throw new Error('Give the bank a name of 3 to 80 characters.');
+    if (!['Government', 'Non-profit', 'Hospital'].includes(input.kind)) throw new Error('Choose Government, Non-profit or Hospital.');
+    if (!SECTORS.some((x) => x.id === input.sector)) throw new Error('Choose a sector from the list.');
+    const existing = input.id ? this.banks.find((b) => b.id === input.id) : undefined;
+    if (existing) {
+      Object.assign(existing, { name, sector: input.sector, kind: input.kind, active: input.active });
+    } else {
+      this.bankSeq += 1;
+      this.banks.push({ id: input.id || `BB-L${this.bankSeq}`, name, sector: input.sector, kind: input.kind, active: input.active });
+    }
+    const id = existing?.id ?? this.banks[this.banks.length - 1].id;
+    this.log(existing ? 'update-bank' : 'add-bank', 'bank', id, { name, sector: input.sector, kind: input.kind, active: input.active });
+    return id;
   }
 }

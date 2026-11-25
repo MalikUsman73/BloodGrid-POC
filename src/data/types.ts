@@ -1,6 +1,7 @@
+import type { Role } from '../auth/types';
 import type { BloodGroup, Donor, ObjectiveValues, Urgency } from '../engine';
 import type { FieldComparison } from '../fraud';
-import type { DocumentReading, Flag, PatientInput, PrescriptionInput } from '../workflow';
+import type { BankKind, BloodBank, DocumentReading, Flag, PatientInput, PrescriptionInput } from '../workflow';
 
 export type DataSource = 'supabase' | 'local';
 /**
@@ -217,6 +218,112 @@ export interface ReviewDetail extends ReviewCase {
   fileUrl: string | null;
 }
 
+
+// ---------- admin ----------
+
+/** Roles an administrator can give. Donor accounts are tied to a donor record, so they are not changed here. */
+export type StaffRole = Exclude<Role, 'donor'>;
+
+export interface AdminOverview {
+  users: { total: number; donor: number; recipient: number; bloodBank: number; reviewer: number; admin: number; flagged: number; suspended: number };
+  donors: { total: number; available: number; held: number };
+  requests: { total: number; awaiting: number; confirmed: number; unfilled: number; cancelled: number; inReview: number; rejected: number; last7Days: number };
+  review: { open: number; decided: number };
+  reportsLast7Days: number;
+  banks: { total: number; active: number };
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: Role;
+  flagged: boolean;
+  suspended: boolean;
+  createdAt: string;
+  requests: number;
+  /** Donor code, for donor accounts. */
+  donorCode: string | null;
+}
+
+export interface AdminRequest {
+  id: string;
+  code: string;
+  recipientGroup: BloodGroup;
+  units: number;
+  urgency: Urgency;
+  sector: string;
+  status: RequestStatus;
+  verification: Verification;
+  riskScore: number;
+  review: ReviewStatus | null;
+  round: number;
+  k: number;
+  createdAt: string;
+  requesterId: string;
+  requesterName: string;
+}
+
+export interface AdminDonor {
+  id: string;
+  code: string;
+  group: BloodGroup;
+  sector: string;
+  lastDonationDate: string;
+  available: boolean;
+  accepted: number;
+  received: number;
+  contacts30d: number;
+  onHold: boolean;
+  hasAccount: boolean;
+}
+
+/** A donor report seen by an administrator. The donor who reported is not named. */
+export interface AdminReport {
+  id: string;
+  requestId: string;
+  requestCode: string;
+  kind: ReportKind;
+  note: string;
+  createdAt: string;
+}
+
+export interface AdminMatchAudit {
+  id: string;
+  requestCode: string;
+  algorithm: string;
+  engineVersion: string;
+  poolSize: number;
+  eligibleSize: number;
+  frontSize: number;
+  evaluated: number;
+  shortlisted: boolean;
+  createdAt: string;
+}
+
+export interface AdminAction {
+  id: string;
+  adminName: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AdminBank extends BloodBank {
+  active: boolean;
+}
+
+export interface BankInput {
+  /** Absent for a new bank. */
+  id?: string;
+  name: string;
+  sector: string;
+  kind: BankKind;
+  active: boolean;
+}
+
 /**
  * Everything the screens read and write. Both implementations enforce the same rules: the in-memory
  * one in TypeScript, the Supabase one in database functions, so the browser can never skip a check.
@@ -268,6 +375,28 @@ export interface Repository {
   getReviewCase(id: string): Promise<ReviewDetail | null>;
   /** Clears a case (the request goes ahead), refuses it, or refuses it and flags the account. */
   decideReview(id: string, outcome: ReviewOutcome, note: string): Promise<void>;
+
+  /** Registered, active blood banks, shown to seekers on a critical request. */
+  listBanks(): Promise<BloodBank[]>;
+
+  // Admin. Every call below is for administrator accounts only, and every write needs a note for the action log.
+  adminOverview(): Promise<AdminOverview>;
+  adminUsers(): Promise<AdminUser[]>;
+  /** Changes a staff role. Not for donor accounts, and never your own. */
+  adminSetRole(userId: string, role: StaffRole, note: string): Promise<void>;
+  adminSetFlagged(userId: string, flagged: boolean, note: string): Promise<void>;
+  /** Suspending bans sign-in, closes the account's open requests and takes a donor out of the pool. */
+  adminSetSuspended(userId: string, suspended: boolean, note: string): Promise<void>;
+  adminRequests(): Promise<AdminRequest[]>;
+  adminCancelRequest(id: string, note: string): Promise<void>;
+  adminDonors(): Promise<AdminDonor[]>;
+  adminSetDonorAvailable(id: string, available: boolean, note: string): Promise<void>;
+  adminReports(): Promise<AdminReport[]>;
+  adminMatchAudit(): Promise<AdminMatchAudit[]>;
+  adminActions(): Promise<AdminAction[]>;
+  adminBanks(): Promise<AdminBank[]>;
+  /** Adds a bank, or updates the one with the given id. Returns the bank's id. */
+  adminSaveBank(input: BankInput): Promise<string>;
 }
 
 /** A request that failed the checks. Field errors use the same keys as validateRequest. */

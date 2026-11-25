@@ -1,8 +1,8 @@
 import type { BloodGroup } from '../engine';
 
-export type Role = 'donor' | 'recipient' | 'blood_bank' | 'reviewer';
-/** Blood banks and reviewers are set up by the project, never by sign-up. */
-export type SignUpRole = Exclude<Role, 'blood_bank' | 'reviewer'>;
+export type Role = 'donor' | 'recipient' | 'blood_bank' | 'reviewer' | 'admin';
+/** Blood banks, reviewers and admins are set up by the project, never by sign-up. */
+export type SignUpRole = Exclude<Role, 'blood_bank' | 'reviewer' | 'admin'>;
 
 export interface Profile {
   id: string;
@@ -30,6 +30,7 @@ export type AuthErrorCode =
   | 'invalid-details'
   | 'email-not-confirmed'
   | 'rate-limited'
+  | 'suspended'
   | 'network'
   | 'wrong-role'
   | 'unknown';

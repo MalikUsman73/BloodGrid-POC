@@ -101,10 +101,10 @@ do $$ begin
   perform public.admin_set_role('22222222-2222-2222-2222-222222222222', 'blood_bank', 'Verified by phone');
   perform public.admin_set_role('22222222-2222-2222-2222-222222222222', 'reviewer', 'Moved to review desk');
   assert pg_temp.refused('select public.admin_set_role(''22222222-2222-2222-2222-222222222222'', ''superuser'', ''not a role'')') = 'invalid_role';
-  assert pg_temp.refused('select public.admin_set_role(''22222222-2222-2222-2222-222222222222'', ''recipient'', ''x'')') = 'invalid_note';
+  assert pg_temp.refused('select public.admin_set_role(''22222222-2222-2222-2222-222222222222'', ''recipient'', ''x'')') = 'admin_note_required';
   assert pg_temp.refused('select public.admin_set_role(''99999999-9999-9999-9999-999999999999'', ''recipient'', ''demote myself'')') = 'own_account';
   assert pg_temp.refused('select public.admin_set_role(''33333333-3333-3333-3333-333333333333'', ''admin'', ''donor to admin'')') = 'donor_account';
-  assert pg_temp.refused('select public.admin_set_role(gen_random_uuid(), ''admin'', ''nobody there'')') = 'not_found';
+  assert pg_temp.refused('select public.admin_set_role(gen_random_uuid(), ''admin'', ''nobody there'')') = 'no_such_record';
 end $$;
 reset role;
 do $$ begin
@@ -178,7 +178,7 @@ set role authenticated;
 do $$ begin
   perform public.admin_cancel_request(current_setting('t.live')::uuid, 'Duplicate of another request');
   assert pg_temp.refused(format('select public.admin_cancel_request(%L, %L)', current_setting('t.live'), 'second time round')) = 'already_closed';
-  assert pg_temp.refused('select public.admin_cancel_request(gen_random_uuid(), ''nothing to cancel'')') = 'not_found';
+  assert pg_temp.refused('select public.admin_cancel_request(gen_random_uuid(), ''nothing to cancel'')') = 'no_such_record';
 end $$;
 reset role;
 do $$ begin
@@ -195,9 +195,9 @@ set role authenticated;
 select public.admin_set_donor_available(:'plain_donor', false, 'Asked to be removed') \gset
 select public.admin_save_bank('{"name":"Lakeside Blood Bank","sector":"G-7","kind":"Non-profit"}') as bank \gset
 do $$ begin
-  assert pg_temp.refused('select public.admin_save_bank(''{"name":"X","sector":"G-7","kind":"Hospital"}'')') = 'invalid_name';
-  assert pg_temp.refused('select public.admin_save_bank(''{"name":"Bad Kind Bank","sector":"G-7","kind":"Private"}'')') = 'invalid_kind';
-  assert pg_temp.refused('select public.admin_save_bank(''{"name":"Bad Sector Bank","sector":"Z-99","kind":"Hospital"}'')') = 'invalid_sector';
+  assert pg_temp.refused('select public.admin_save_bank(''{"name":"X","sector":"G-7","kind":"Hospital"}'')') = 'invalid_bank_name';
+  assert pg_temp.refused('select public.admin_save_bank(''{"name":"Bad Kind Bank","sector":"G-7","kind":"Private"}'')') = 'invalid_bank_kind';
+  assert pg_temp.refused('select public.admin_save_bank(''{"name":"Bad Sector Bank","sector":"Z-99","kind":"Hospital"}'')') = 'invalid_bank_sector';
 end $$;
 reset role;
 do $$ begin
