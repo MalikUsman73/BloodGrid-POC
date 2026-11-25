@@ -206,7 +206,17 @@ const extension = (type: string) => (type === 'application/pdf' ? 'pdf' : type =
 export class SupabaseRepository implements Repository {
   readonly source = 'supabase' as const;
 
-  constructor(private readonly client: SupabaseClient) {}
+  /**
+   * `userId` is for a server acting for a signed-in user with their token and no stored session: the
+   * client cannot look the user up itself, so the caller says who it is.
+   */
+  constructor(private readonly client: SupabaseClient, private readonly userId?: string) {}
+
+  private async uid(): Promise<string | undefined> {
+    if (this.userId) return this.userId;
+    const { data } = await this.client.auth.getUser();
+    return data.user?.id;
+  }
 
   private async rpc<T>(fn: string, args?: Record<string, unknown>): Promise<T> {
     const { data, error } = await this.client.rpc(fn, args);
@@ -233,9 +243,8 @@ export class SupabaseRepository implements Repository {
   }
 
   async listPatients(): Promise<Patient[]> {
-    const { data: user } = await this.client.auth.getUser();
     const { data, error } = await this.client
-      .from('patients').select('*').eq('owner_id', user.user?.id ?? '').order('created_at', { ascending: false });
+      .from('patients').select('*').eq('owner_id', (await this.uid()) ?? '').order('created_at', { ascending: false });
     if (error) fail(error);
     return (data as PatientDbRow[]).map(toPatient);
   }
@@ -250,10 +259,10 @@ export class SupabaseRepository implements Repository {
   async submitRequest(input: NewRequestInput): Promise<SubmitResult> {
     const doc = input.prescription.document;
     if (!input.file || !doc) throw new RequestRejectedError({ document: 'Attach the doctor’s prescription or requisition form.' });
-    const { data: user } = await this.client.auth.getUser();
-    if (!user.user) throw new Error('Sign in again to continue.');
+    const userId = await this.uid();
+    if (!userId) throw new Error('Sign in again to continue.');
     // Files are stored by content hash in the account's own folder, so the same file is stored once.
-    const path = `${user.user.id}/${doc.hash}.${extension(doc.type)}`;
+    const path = `${userId}/${doc.hash}.${extension(doc.type)}`;
     const upload = await this.client.storage.from('prescriptions').upload(path, input.file, { contentType: doc.type, upsert: false });
     if (upload.error && !/exists|duplicate/i.test(upload.error.message)) throw new Error(`The file could not be uploaded: ${upload.error.message}`);
     // Asks the Edge Function to read the stored file and record its fingerprint. Best effort: when it is
