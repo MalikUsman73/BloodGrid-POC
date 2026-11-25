@@ -153,7 +153,7 @@
 .auth-box { width: 100%; max-width: 440px; }
 .auth-box h1 { font-size: 26px; letter-spacing: -0.025em; font-weight: 700; }
 .auth-box .lead { color: var(--text-2); margin: 6px 0 24px; }
-.auth-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--bg); border-radius: var(--radius); margin-bottom: 24px; }
+.auth-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 4px; padding: 4px; background: var(--bg); border-radius: var(--radius); margin-bottom: 24px; }
 .auth-tabs.two { grid-template-columns: repeat(2, 1fr); }
 .auth-tabs a, .auth-tabs button {
   display: flex; align-items: center; justify-content: center; white-space: nowrap; height: 36px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2);

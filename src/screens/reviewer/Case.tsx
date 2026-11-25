@@ -10,7 +10,7 @@ import { useToast } from '../../ui/Toast';
 import { findHospital } from '../../workflow';
 
 /** One held request: what was typed, what the document says, the signals, and the decision. */
-export function Case() {
+export function Case({ base = '/reviewer', backLabel = 'Review queue' }: { base?: string; backLabel?: string }) {
   const { id = '' } = useParams();
   const { repo, ready } = useApp();
   const navigate = useNavigate();
@@ -44,7 +44,7 @@ export function Case() {
     try {
       await repo.decideReview(id, outcome, note);
       toast.success(outcome === 'Clear' ? 'Cleared. The seeker can now find donors.' : outcome === 'Fraud' ? 'Refused, and the account is flagged.' : 'Refused.');
-      navigate('/reviewer');
+      navigate(base);
     } catch (e) {
       setNoteError(e instanceof Error ? e.message : 'The decision could not be saved.');
     } finally {
@@ -62,7 +62,7 @@ export function Case() {
 
   return (
     <>
-      <Link to="/reviewer" className="crumb"><IconChevron />Review queue</Link>
+      <Link to={base} className="crumb"><IconChevron />{backLabel}</Link>
       <PageHeader
         title={<span style={{ display: 'inline-flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>{detail.requestCode}<Badge tone={open ? 'warn' : detail.status === 'Cleared' ? 'ok' : 'bad'}>{detail.status}</Badge></span>}
         subtitle={`${detail.source === 'Donor report' ? 'Reported by donors' : 'Held by the risk score'} · risk ${detail.riskScore} · ${detail.urgency} · opened ${formatDate(detail.createdAt)}`}

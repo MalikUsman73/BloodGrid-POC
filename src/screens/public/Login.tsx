@@ -3,13 +3,13 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { homeFor, ROLE_LABEL } from '../../auth/roles';
 import { AuthError, type Role } from '../../auth/types';
 import { validateEmail } from '../../auth/validation';
-import { DEMO_REVIEWER } from '../../auth/localAuth';
+import { DEMO_ADMIN, DEMO_REVIEWER } from '../../auth/localAuth';
 import { useApp } from '../../state/AppContext';
 import { useSession } from '../../state/Session';
 import { Alert, Button, describe, Field, PasswordInput, TextInput } from '../../ui/kit';
 import { AuthLayout } from './AuthLayout';
 
-const ROLES: Role[] = ['donor', 'recipient', 'reviewer', 'blood_bank'];
+const ROLES: Role[] = ['donor', 'recipient', 'reviewer', 'admin', 'blood_bank'];
 
 export function Login() {
   const { profile, loading, signIn, signOut } = useSession();
@@ -103,6 +103,13 @@ export function Login() {
                 : 'Reviewer accounts are set up by the project owner. Ask for one to be added.'}
             </Alert>
           )}
+          {role === 'admin' && (
+            <Alert tone="info" title="Administrators run BloodGrid">
+              {mode === 'local'
+                ? `Demo admin: ${DEMO_ADMIN.email} with password ${DEMO_ADMIN.password}.`
+                : 'Admin accounts are set up by the project owner in the database. Ask for one to be added.'}
+            </Alert>
+          )}
           <div className="auth-form-actions">
             <Button type="submit" variant="primary" size="lg" block loading={busy}>Sign in as {ROLE_LABEL[role].toLowerCase()}</Button>
           </div>
@@ -110,7 +117,7 @@ export function Login() {
       )}
 
       <p className="auth-foot">
-        New to BloodGrid? <Link to={`/signup?role=${bank || role === 'reviewer' ? 'donor' : role}`}>Create an account</Link>
+        New to BloodGrid? <Link to={`/signup?role=${bank || role === 'reviewer' || role === 'admin' ? 'donor' : role}`}>Create an account</Link>
       </p>
     </AuthLayout>
   );

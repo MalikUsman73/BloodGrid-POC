@@ -8,6 +8,26 @@ import { EmptyState, ErrorState, Loading } from '../../ui/States';
 
 const tone = (s: ReviewCase['status']) => (s === 'Open' ? 'warn' : s === 'Cleared' ? 'ok' : 'bad');
 
+export function CaseTable({ cases, base }: { cases: ReviewCase[]; base: string }) {
+  return (
+    <table className="table">
+      <thead><tr><th>Request</th><th>Why</th><th>Risk</th><th>Urgency</th><th>Opened</th><th>Status</th></tr></thead>
+      <tbody>
+        {cases.map((c) => (
+          <tr key={c.id}>
+            <td data-label="Request"><Link to={`${base}/cases/${c.id}`}><b>{c.requestCode}</b></Link></td>
+            <td data-label="Why">{c.source === 'Donor report' ? 'Donor reports: ' : ''}{c.reason}</td>
+            <td className="num" data-label="Risk">{c.riskScore}</td>
+            <td data-label="Urgency">{c.urgency}</td>
+            <td data-label="Opened">{formatDate(c.createdAt)}</td>
+            <td data-label="Status"><Badge tone={tone(c.status)}>{c.status}</Badge></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** Requests held for a person: held by the risk score, or reported by donors. Open cases first. */
 export function Queue() {
   const { repo, ready } = useApp();
@@ -41,21 +61,7 @@ export function Queue() {
         <section className="card"><EmptyState title="Nothing to review">Requests land here when their risk score is high or donors report them.</EmptyState></section>
       ) : (
         <section className="card">
-          <table className="table">
-            <thead><tr><th>Request</th><th>Why</th><th>Risk</th><th>Urgency</th><th>Opened</th><th>Status</th></tr></thead>
-            <tbody>
-              {cases.map((c) => (
-                <tr key={c.id}>
-                  <td data-label="Request"><Link to={`/reviewer/cases/${c.id}`}><b>{c.requestCode}</b></Link></td>
-                  <td data-label="Why">{c.source === 'Donor report' ? 'Donor reports: ' : ''}{c.reason}</td>
-                  <td className="num" data-label="Risk">{c.riskScore}</td>
-                  <td data-label="Urgency">{c.urgency}</td>
-                  <td data-label="Opened">{formatDate(c.createdAt)}</td>
-                  <td data-label="Status"><Badge tone={tone(c.status)}>{c.status}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <CaseTable cases={cases} base="/reviewer" />
         </section>
       )}
     </>

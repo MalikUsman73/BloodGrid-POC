@@ -4,6 +4,13 @@ import type { Role } from './auth/types';
 import { Home as DonorHome } from './screens/donor/Home';
 import { History as DonorHistory } from './screens/donor/History';
 import { Profile as DonorProfile } from './screens/donor/Profile';
+import { Audit as AdminAudit } from './screens/admin/Audit';
+import { Banks as AdminBanks } from './screens/admin/Banks';
+import { Donors as AdminDonors } from './screens/admin/Donors';
+import { Overview as AdminOverview } from './screens/admin/Overview';
+import { Requests as AdminRequests } from './screens/admin/Requests';
+import { Safety as AdminSafety } from './screens/admin/Safety';
+import { Users as AdminUsers } from './screens/admin/Users';
 import { Case as ReviewCaseScreen } from './screens/reviewer/Case';
 import { Queue as ReviewQueue } from './screens/reviewer/Queue';
 import { BankSoon } from './screens/public/BankSoon';
@@ -19,7 +26,7 @@ import { Requests } from './screens/recipient/Requests';
 import { AppProvider, useApp } from './state/AppContext';
 import { SessionProvider, useSession } from './state/Session';
 import { AppShell, type NavItem } from './ui/AppShell';
-import { IconBook, IconHome, IconList, IconPlus, IconUser, IconUsers } from './ui/icons';
+import { IconActivity, IconBook, IconBuilding, IconHeart, IconHome, IconList, IconPlus, IconShield, IconUser, IconUsers } from './ui/icons';
 import { ToastProvider } from './ui/Toast';
 
 const DONOR_NAV: NavItem[] = [
@@ -37,6 +44,16 @@ const RECIPIENT_NAV: NavItem[] = [
 ];
 
 const REVIEWER_NAV: NavItem[] = [{ to: '/reviewer', label: 'Review queue', icon: IconList, end: true }];
+
+const ADMIN_NAV: NavItem[] = [
+  { to: '/admin', label: 'Overview', icon: IconHome, end: true },
+  { to: '/admin/users', label: 'Users', icon: IconUsers },
+  { to: '/admin/requests', label: 'Requests', icon: IconList },
+  { to: '/admin/donors', label: 'Donors', icon: IconHeart },
+  { to: '/admin/banks', label: 'Banks', icon: IconBuilding },
+  { to: '/admin/safety', label: 'Safety', icon: IconShield },
+  { to: '/admin/audit', label: 'Audit', icon: IconActivity },
+];
 
 /** Keeps each area to the role that owns it. The database enforces the same rule; this only routes. */
 function RequireRole({ role }: { role: Role }) {
@@ -85,6 +102,19 @@ export default function App() {
                 <Route path="reviewer" element={<AppShell items={REVIEWER_NAV} roleLabel="Reviewer" />}>
                   <Route index element={<ReviewQueue />} />
                   <Route path="cases/:id" element={<ReviewCaseScreen />} />
+                </Route>
+              </Route>
+
+              <Route element={<RequireRole role="admin" />}>
+                <Route path="admin" element={<AppShell items={ADMIN_NAV} roleLabel="Admin" />}>
+                  <Route index element={<AdminOverview />} />
+                  <Route path="users" element={<AdminUsers />} />
+                  <Route path="requests" element={<AdminRequests />} />
+                  <Route path="donors" element={<AdminDonors />} />
+                  <Route path="banks" element={<AdminBanks />} />
+                  <Route path="safety" element={<AdminSafety />} />
+                  <Route path="safety/cases/:id" element={<ReviewCaseScreen base="/admin/safety" backLabel="Safety" />} />
+                  <Route path="audit" element={<AdminAudit />} />
                 </Route>
               </Route>
 
