@@ -17,7 +17,10 @@
     "benchmark": "tsx scripts/benchmark.ts",
     "evaluate:fraud": "tsx scripts/evaluate-fraud.ts",
     "evaluate:ocr": "tsx scripts/evaluate-ocr.ts",
-    "seed:generate": "tsx scripts/generate-seed.ts"
+    "seed:generate": "tsx scripts/generate-seed.ts",
+    "server:dev": "npm --prefix server run dev",
+    "server:build": "npm --prefix server run build",
+    "server:test": "npm --prefix server test"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.45.4",

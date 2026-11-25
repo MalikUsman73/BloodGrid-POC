@@ -24,8 +24,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // One cheap public read tells us whether the database is reachable before anyone signs in.
     void (async () => {
       try {
-        const { error } = await backend.client!.from('sectors').select('id').limit(1);
-        if (error) throw new Error(error.message);
+        if (backend.apiUrl) {
+          // With the API in front, its health check is the probe.
+          const res = await fetch(`${backend.apiUrl}/health`);
+          if (!res.ok) throw new Error(`The BloodGrid server answered ${res.status}.`);
+        } else {
+          const { error } = await backend.client!.from('sectors').select('id').limit(1);
+          if (error) throw new Error(error.message);
+        }
       } catch (e) {
         setOfflineReason(e instanceof Error ? e.message : 'The database could not be reached.');
         setBackend(createLocalBackend());
