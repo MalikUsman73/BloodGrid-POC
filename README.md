@@ -46,12 +46,17 @@ npm run dev                  # http://localhost:5173
 
 An operator view at `/admin` for accounts, requests, the donor pool, blood banks, review cases and the audit trail. See `docs/ADMIN_PORTAL.md`. In demo mode sign in on the Admin tab with `admin@bloodgrid.demo` / `AdminDemo1!`.
 
+## Backend API
+
+A dedicated backend lives in `server/` (Node, TypeScript, Hono). The web app sends its data through it when `VITE_API_URL` is set; Supabase stays the data layer and still handles sign-in. It holds no service-role key and acts as each signed-in user, so the database rules still apply. See `server/README.md` for running, hosting (Node or Docker) and the endpoint list. Without `VITE_API_URL` the web app talks to Supabase directly, as before.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/engine/` | The matching engine: pure functions with no network or UI dependencies |
-| `src/data/` | Repository layer (Supabase and an in-memory fallback), sectors, synthetic donor generator |
+| `src/data/` | Repository layer (Supabase directly, the API over HTTP, and an in-memory fallback), sectors, synthetic donor generator |
+| `server/` | The backend API, with its own `package.json`, tests and Dockerfile; it shares `src/` code with the web app |
 | `src/screens/`, `src/ui/` | Screens and shared components (`src/screens/admin/` is the admin portal) |
 | `supabase/migrations/` | Schema, Row Level Security and the functions that write data |
 | `supabase/seed.sql` | Synthetic donors and sectors |
