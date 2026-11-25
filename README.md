@@ -42,13 +42,17 @@ npm run dev                  # http://localhost:5173
 | `npm run evaluate:fraud` | Synthetic prescriptions: field reading under OCR noise, mismatch detection, look-alike hash recall and false positives |
 | `npm run seed:generate` | Rewrite `supabase/seed.sql` from the seeded generator |
 
+## Admin portal
+
+An operator view at `/admin` for accounts, requests, the donor pool, blood banks, review cases and the audit trail. See `docs/ADMIN_PORTAL.md`. In demo mode sign in on the Admin tab with `admin@bloodgrid.demo` / `AdminDemo1!`.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `src/engine/` | The matching engine: pure functions with no network or UI dependencies |
 | `src/data/` | Repository layer (Supabase and an in-memory fallback), sectors, synthetic donor generator |
-| `src/screens/`, `src/ui/` | Screens and shared components |
+| `src/screens/`, `src/ui/` | Screens and shared components (`src/screens/admin/` is the admin portal) |
 | `supabase/migrations/` | Schema, Row Level Security and the functions that write data |
 | `supabase/seed.sql` | Synthetic donors and sectors |
 | `tests/`, `e2e/` | Unit and property tests, browser test |
