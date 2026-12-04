@@ -1328,6 +1328,48 @@ export class LocalRepository implements Repository {
       `${other === donorUser ? '/donor' : '/recipient'}/messages/${requestDonorId}`);
   }
 
+  // ---------- your own data ----------
+
+  async exportMyData(): Promise<Record<string, unknown>> {
+    if (!this.user) throw new Error('Sign in first.');
+    const me = this.profiles.get(this.user);
+    const donor = this.ownDonor();
+    const mine = this.requests.filter((r) => r.requesterId === this.user);
+    return {
+      exportedAt: this.iso(),
+      account: me ? { id: this.user, email: me.email, fullName: me.fullName, role: me.role, createdAt: me.createdAt } : { id: this.user },
+      donor: donor ? { code: donor.code, blood_group: donor.group, sector_id: donor.sector, last_donation_date: donor.lastDonationDate, available: donor.available, accepted_count: donor.accepted, received_count: donor.received } : null,
+      patients: this.patients.filter((p) => p.ownerId === this.user).map((p) => ({ fullName: p.fullName, mrNumber: p.mrNumber, hospitalId: p.hospitalId, bloodGroup: p.bloodGroup, birthYear: p.birthYear })),
+      requests: mine.map((r) => ({ code: r.code, bloodGroup: r.recipientGroup, units: r.units, urgency: r.urgency, sector: r.sector, status: r.status, createdAt: r.createdAt })),
+      reportsYouFiled: this.reports.filter((x) => x.raiserId === this.user).map((x) => ({ kind: x.kind, note: x.note, createdAt: x.createdAt })),
+      messagesYouSent: [...this.chat.values()].flat().filter((m) => m.senderId === this.user).map((m) => ({ body: m.body, createdAt: new Date(m.at).toISOString() })),
+      notifications: (this.inbox.get(this.user) ?? []).map((n) => ({ title: n.title, body: n.body, createdAt: n.createdAt })),
+    };
+  }
+
+  async closeMyAccount() {
+    if (!this.user) throw new Error('Sign in first.');
+    const role = this.role();
+    if (role !== 'donor' && role !== 'recipient') throw new Error('Staff accounts are removed by an administrator.');
+    const me = this.user;
+    for (const r of this.requests.filter((x) => x.requesterId === me && !x.archived)) {
+      if (OPEN.includes(r.status)) this.closeRequest(r);
+    }
+    const code = this.accounts.get(me);
+    if (code) {
+      const d = this.donors.get(code);
+      if (d) d.available = false;
+      this.accounts.delete(me);
+    }
+    this.inbox.delete(me);
+    for (const [k, list] of this.chat) this.chat.set(k, list.filter((m) => m.senderId !== me));
+    for (const p of this.patients) if (p.ownerId === me) p.fullName = 'Removed';
+    const info = this.profiles.get(me);
+    if (info) this.profiles.set(me, { ...info, fullName: 'Closed account' });
+    this.suspended.add(me);
+    this.onAccountChange?.(me, { suspended: true });
+  }
+
   // ---------- notifications ----------
 
   async myNotifications(): Promise<AppNotification[]> {

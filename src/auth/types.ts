@@ -49,6 +49,10 @@ export interface AuthService {
   signUp(input: SignUpInput): Promise<SignUpResult>;
   signIn(email: string, password: string): Promise<Profile>;
   signOut(): Promise<void>;
+  /** Sends a reset link. Always resolves the same way, so it never says whether an address has an account. */
+  requestPasswordReset(email: string): Promise<void>;
+  /** Sets a new password for the signed-in person, including someone who arrived from a reset link. */
+  changePassword(newPassword: string): Promise<void>;
   /** Called whenever the session changes. Returns an unsubscribe function. */
   onChange(listener: (profile: Profile | null) => void): () => void;
 }

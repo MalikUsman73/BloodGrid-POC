@@ -518,6 +518,12 @@ export interface Repository {
   listMessages(requestDonorId: string): Promise<ChatMessage[]>;
   sendMessage(requestDonorId: string, body: string): Promise<void>;
 
+  // Your own data
+  /** Everything held about the caller, as one document they can download. */
+  exportMyData(): Promise<Record<string, unknown>>;
+  /** Closes the caller's own donor or recipient account. Staff accounts are removed by an administrator. */
+  closeMyAccount(): Promise<void>;
+
   // Notifications for any signed-in account
   myNotifications(): Promise<AppNotification[]>;
   /** Marks one notification read, or all of the caller's when no id is given. */

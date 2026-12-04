@@ -47,6 +47,14 @@ export function bankRoutes(app: Hono<AppEnv>) {
     return c.json(null);
   });
 
+  app.get('/account/export', async (c) => c.json(await c.var.repo.exportMyData()));
+  app.post('/account/close', async (c) => {
+    const { confirm } = await jsonBody<{ confirm: unknown }>(c);
+    if (confirm !== 'CLOSE') throw new HttpFailure(400, 'bad_request', 'Type CLOSE to confirm.');
+    await c.var.repo.closeMyAccount();
+    return c.json(null);
+  });
+
   app.get('/notifications', async (c) => c.json(await c.var.repo.myNotifications()));
   app.post('/notifications/read', async (c) => {
     const { id } = await jsonBody<{ id?: unknown }>(c);

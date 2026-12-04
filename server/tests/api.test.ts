@@ -241,6 +241,25 @@ describe('blood bank and notification routes', () => {
   });
 });
 
+describe('your own data', () => {
+  it('exports data for the caller and refuses a close without the word CLOSE', async () => {
+    const t = await signUp('donor', 'd@example.com');
+    const exported = await call(t, 'GET', '/v1/account/export');
+    expect(exported.status).toBe(200);
+    expect(JSON.stringify(await exported.json())).toContain('donor person');
+    expect((await call(null, 'GET', '/v1/account/export')).status).toBe(401);
+    expect((await call(t, 'POST', '/v1/account/close', { confirm: 'yes' })).status).toBe(400);
+    expect((await call(t, 'POST', '/v1/account/close', {})).status).toBe(400);
+  });
+
+  it('closes the account when confirmed, and the account can no longer sign in', async () => {
+    const t = await signUp('recipient', 'r@example.com');
+    expect((await call(t, 'POST', '/v1/account/close', { confirm: 'CLOSE' })).status).toBe(200);
+    await auth.signOut();
+    await expect(auth.signIn('r@example.com', 'secret123')).rejects.toThrow();
+  });
+});
+
 describe('hardening', () => {
   const limited = () =>
     createApp({

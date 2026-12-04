@@ -120,6 +120,8 @@ export function Login() {
       )}
 
       <p className="auth-foot">
+        <Link to="/forgot-password">Forgot your password?</Link>
+        <br />
         New to BloodGrid? <Link to={`/signup?role=${role === 'blood_bank' || role === 'reviewer' || role === 'admin' ? 'donor' : role}`}>Create an account</Link>
       </p>
     </AuthLayout>

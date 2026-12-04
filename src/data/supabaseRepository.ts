@@ -206,6 +206,8 @@ const MESSAGES: Record<string, string> = {
   invalid_message: 'Write the message in 10 to 300 characters.',
   invalid_sector: 'Choose a sector from the list.',
   rate_limited: 'Too many in a short time. Try again in a while.',
+  confirmation_required: 'Type CLOSE to confirm.',
+  staff_account: 'Staff accounts are removed by an administrator.',
   conversation_closed: 'This conversation is closed.',
   invalid_message_length: 'Write a message of 1 to 500 characters.',
 };
@@ -679,6 +681,14 @@ export class SupabaseRepository implements Repository {
 
   async sendMessage(requestDonorId: string, body: string) {
     await this.rpc('send_message', { p_request_donor: requestDonorId, p_body: body });
+  }
+
+  exportMyData(): Promise<Record<string, unknown>> {
+    return this.rpc<Record<string, unknown>>('export_my_data');
+  }
+
+  async closeMyAccount() {
+    await this.rpc('close_my_account', { p_confirm: 'CLOSE' });
   }
 
   async myNotifications(): Promise<AppNotification[]> {

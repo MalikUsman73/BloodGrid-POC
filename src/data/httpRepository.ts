@@ -257,6 +257,13 @@ export class HttpRepository implements Repository {
     await this.post(`/conversations/${encodeURIComponent(requestDonorId)}/messages`, { body });
   }
 
+  exportMyData(): Promise<Record<string, unknown>> {
+    return this.get('/account/export');
+  }
+  async closeMyAccount() {
+    await this.post('/account/close', { confirm: 'CLOSE' });
+  }
+
   myNotifications(): Promise<AppNotification[]> {
     return this.get('/notifications');
   }

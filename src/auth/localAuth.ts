@@ -170,6 +170,17 @@ export class LocalAuth implements AuthService {
     this.emit(null);
   }
 
+  async requestPasswordReset() {
+    /* Demo accounts have no email to send to. The screen explains this. */
+  }
+
+  async changePassword(newPassword: string) {
+    const a = this.accounts.find((x) => x.id === this.storage?.getItem(SESSION));
+    if (!a) throw new AuthError('unknown', 'Sign in again to change your password.');
+    a.passwordHash = await hash(newPassword);
+    this.save();
+  }
+
   onChange(listener: (p: Profile | null) => void) {
     this.listeners.add(listener);
     return () => {

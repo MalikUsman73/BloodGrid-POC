@@ -17,7 +17,10 @@ import { Donations as BankDonations } from './screens/bank/Donations';
 import { Outreach as BankOutreach } from './screens/bank/Outreach';
 import { Partners as BankPartners } from './screens/bank/Partners';
 import { Stock as BankStock } from './screens/bank/Stock';
+import { Account } from './screens/Account';
 import { Inbox } from './screens/Inbox';
+import { ForgotPassword } from './screens/public/ForgotPassword';
+import { ResetPassword } from './screens/public/ResetPassword';
 import { Conversation, Conversations } from './screens/Messages';
 import { Landing } from './screens/public/Landing';
 import { Login } from './screens/public/Login';
@@ -40,6 +43,7 @@ const BANK_NAV: NavItem[] = [
   { to: '/bank/outreach', label: 'Outreach', icon: IconInbox },
   { to: '/bank/partners', label: 'Partners', icon: IconUsers },
   { to: '/bank/inbox', label: 'Notifications', icon: IconActivity },
+  { to: '/bank/account', label: 'Account', icon: IconUser },
 ];
 
 const DONOR_NAV: NavItem[] = [
@@ -48,6 +52,7 @@ const DONOR_NAV: NavItem[] = [
   { to: '/donor/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/donor/history', label: 'History', icon: IconList },
   { to: '/donor/profile', label: 'Profile', icon: IconUser },
+  { to: '/donor/account', label: 'Account', icon: IconShield },
 ];
 
 const RECIPIENT_NAV: NavItem[] = [
@@ -58,6 +63,7 @@ const RECIPIENT_NAV: NavItem[] = [
   { to: '/recipient/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/recipient/patients', label: 'Patients', icon: IconUsers },
   { to: '/recipient/how-it-works', label: 'How it works', icon: IconBook },
+  { to: '/recipient/account', label: 'Account', icon: IconUser },
 ];
 
 const REVIEWER_NAV: NavItem[] = [{ to: '/reviewer', label: 'Review queue', icon: IconList, end: true }];
@@ -94,6 +100,8 @@ export default function App() {
               <Route index element={<Landing />} />
               <Route path="login" element={<Login />} />
               <Route path="signup" element={<Signup />} />
+              <Route path="forgot-password" element={<ForgotPassword />} />
+              <Route path="reset-password" element={<ResetPassword />} />
 
               <Route element={<RequireRole role="donor" />}>
                 <Route path="donor" element={<AppShell items={DONOR_NAV} roleLabel="Donor" inboxTo="/donor/inbox" />}>
@@ -103,6 +111,7 @@ export default function App() {
                   <Route path="messages" element={<Conversations base="/donor" />} />
                   <Route path="messages/:id" element={<Conversation base="/donor" />} />
                   <Route path="profile" element={<DonorProfile />} />
+                  <Route path="account" element={<Account />} />
                 </Route>
               </Route>
 
@@ -117,6 +126,7 @@ export default function App() {
                   <Route path="messages" element={<Conversations base="/recipient" />} />
                   <Route path="messages/:id" element={<Conversation base="/recipient" />} />
                   <Route path="how-it-works" element={<HowItWorks />} />
+                  <Route path="account" element={<Account />} />
                 </Route>
               </Route>
 
@@ -127,6 +137,7 @@ export default function App() {
                   <Route path="outreach" element={<BankOutreach />} />
                   <Route path="partners" element={<BankPartners />} />
                   <Route path="inbox" element={<Inbox />} />
+                  <Route path="account" element={<Account />} />
                 </Route>
               </Route>
 

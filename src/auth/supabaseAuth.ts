@@ -74,6 +74,19 @@ export class SupabaseAuth implements AuthService {
     await this.client.auth.signOut();
   }
 
+  async requestPasswordReset(email: string) {
+    // The link returns to the app with ?code=, which the client exchanges for a session (PKCE). The hash route follows.
+    const redirectTo = `${window.location.origin}${window.location.pathname}?reset=1#/reset-password`;
+    const { error } = await this.client.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+    // An unknown address is not an error the person can see; only a limit or an outage is.
+    if (error && (('status' in error && error.status === 429) || /rate limit|fetch|network/i.test(error.message))) throw translate(error);
+  }
+
+  async changePassword(newPassword: string) {
+    const { error } = await this.client.auth.updateUser({ password: newPassword });
+    if (error) throw translate(error);
+  }
+
   onChange(listener: (profile: Profile | null) => void) {
     const { data } = this.client.auth.onAuthStateChange((_event, session) => {
       // Defer: calling the client inside this callback can deadlock the auth lock.
