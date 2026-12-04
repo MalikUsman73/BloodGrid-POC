@@ -39,3 +39,12 @@ test('a donor changes their password, downloads their data, and closes the accou
   await page.getByRole('button', { name: /Sign in as donor/ }).click();
   await expect(page.getByText('Could not sign in')).toBeVisible();
 });
+
+test('the privacy policy and terms are public and linked from sign-up', async ({ page }) => {
+  await page.goto('/#/privacy');
+  await expect(page.getByRole('heading', { name: 'Privacy policy' })).toBeVisible();
+  await page.goto('/#/terms');
+  await expect(page.getByRole('heading', { name: 'Terms of use' })).toBeVisible();
+  await page.goto('/#/signup?role=donor');
+  await expect(page.getByRole('link', { name: 'privacy policy' })).toBeVisible();
+});

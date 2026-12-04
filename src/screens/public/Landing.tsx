@@ -134,7 +134,7 @@ export function Landing() {
       <footer className="site-footer">
         <div className="wrap">
           <span>BloodGrid · final-year project, pilot with synthetic data. Not for real emergencies.</span>
-          <span><Link to="/login?role=blood_bank">Blood banks</Link></span>
+          <span><Link to="/privacy">Privacy</Link> · <Link to="/terms">Terms</Link> · <Link to="/login?role=blood_bank">Blood banks</Link></span>
         </div>
       </footer>
     </div>

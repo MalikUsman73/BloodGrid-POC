@@ -19,6 +19,7 @@ import { Partners as BankPartners } from './screens/bank/Partners';
 import { Stock as BankStock } from './screens/bank/Stock';
 import { Account } from './screens/Account';
 import { Inbox } from './screens/Inbox';
+import { Privacy, Terms } from './screens/public/Legal';
 import { ForgotPassword } from './screens/public/ForgotPassword';
 import { ResetPassword } from './screens/public/ResetPassword';
 import { Conversation, Conversations } from './screens/Messages';
@@ -100,6 +101,8 @@ export default function App() {
               <Route index element={<Landing />} />
               <Route path="login" element={<Login />} />
               <Route path="signup" element={<Signup />} />
+              <Route path="privacy" element={<Privacy />} />
+              <Route path="terms" element={<Terms />} />
               <Route path="forgot-password" element={<ForgotPassword />} />
               <Route path="reset-password" element={<ResetPassword />} />
 

@@ -144,6 +144,9 @@ export function Signup() {
                 : 'I understand this is a pilot with synthetic data and not for real emergencies.'}
             </span>
           </label>
+          <p className="cell-sub" style={{ margin: '6px 0 0' }}>
+            By creating an account you accept the <Link to="/terms" target="_blank">terms</Link> and the <Link to="/privacy" target="_blank">privacy policy</Link>.
+          </p>
           {errors.consent && <p className="error-text" role="alert">{errors.consent}</p>}
         </div>
 
