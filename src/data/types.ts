@@ -1,3 +1,4 @@
+import type { MatchOutcome } from '../engine';
 import type { Role } from '../auth/types';
 import type { BloodGroup, Donor, ObjectiveValues, Urgency } from '../engine';
 import type { FieldComparison } from '../fraud';
@@ -435,6 +436,11 @@ export interface Repository {
   submitRequest(input: NewRequestInput): Promise<SubmitResult>;
   /** Saves one matching round: the donors to notify. Returns the request status after it. */
   recordRound(input: RoundInput): Promise<RequestStatus>;
+  /**
+   * Present only where the server picks the donors (the API). The caller asks for a round and gets back what the server
+   * chose; it cannot name donors itself. Without it, the round runs here with `recordRound`.
+   */
+  runMatching?(requestId: string): Promise<{ status: RequestStatus; outcome: MatchOutcome }>;
   listRequests(): Promise<RequestRow[]>;
   getRequest(id: string): Promise<RequestDetail | null>;
   cancelRequest(id: string): Promise<void>;

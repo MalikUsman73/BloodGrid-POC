@@ -1,6 +1,6 @@
 import type { Flag, PatientInput } from '../workflow';
 import type { BloodBank } from '../workflow';
-import type { BloodGroup } from '../engine';
+import type { BloodGroup, MatchOutcome } from '../engine';
 import {
   DonorUnavailableError,
   RequestRefusedError,
@@ -105,9 +105,12 @@ export class HttpRepository implements Repository {
     if (file) form.set('file', file, input.prescription.document?.name ?? 'prescription');
     return this.call('POST', '/requests', undefined, form);
   }
-  recordRound(input: RoundInput): Promise<RequestStatus> {
-    const { requestId, ...rest } = input;
-    return this.post(`/requests/${encodeURIComponent(requestId)}/rounds`, rest);
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  recordRound(_input: RoundInput): Promise<RequestStatus> {
+    return Promise.reject(new Error('Donors are chosen by the server. Use runMatching.'));
+  }
+  runMatching(requestId: string): Promise<{ status: RequestStatus; outcome: MatchOutcome }> {
+    return this.post(`/requests/${encodeURIComponent(requestId)}/match`);
   }
   listRequests(): Promise<RequestRow[]> {
     return this.get('/requests');

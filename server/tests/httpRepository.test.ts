@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DEMO_ADMIN, LocalAuth } from '../../src/auth/localAuth';
-import { DonorUnavailableError, RequestRefusedError } from '../../src/data';
+import { RequestRefusedError } from '../../src/data';
 import { HttpRepository } from '../../src/data/httpRepository';
 import { LocalRepository } from '../../src/data/localRepository';
 import type { RoundInput } from '../../src/data/types';
@@ -25,12 +25,16 @@ let local: LocalRepository;
 let auth: LocalAuth;
 let token: string | null;
 let http: HttpRepository;
+let app: ReturnType<typeof createApp>;
+
+const fetch_ = (method: string, path: string, body?: unknown) =>
+  app.request(path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 beforeEach(() => {
   local = new LocalRepository();
   auth = new LocalAuth(local, new MemoryStorage());
   token = null;
-  const app = createApp({
+  app = createApp({
     corsOrigins: [],
     async authenticate(t) {
       if (!t.startsWith('t-')) throw new Error('bad');
@@ -82,9 +86,9 @@ describe('HttpRepository against the API', () => {
     const recipientToken = token;
 
     const { id } = await raise('CGH-1');
-    const pool = await http.getPool('G-8');
-    const me = pool.donors.find((d) => d.code === code)!;
-    expect(await http.recordRound({ requestId: id, donors: [{ donorId: me.id, rank: 1, p: 0.5, cost: 0 }], audit })).toBe('Awaiting response');
+    // The server would pick the donors; here the test places our donor so the rest of the flow is predictable.
+    const me = (await http.getPool('G-8')).donors.find((d) => d.code === code)!;
+    expect(await local.recordRound({ requestId: id, donors: [{ donorId: me.id, rank: 1, p: 0.5, cost: 0 }], audit })).toBe('Awaiting response');
     expect((await http.getRequest(id))?.donors).toHaveLength(1);
     expect(await http.listRequests()).toHaveLength(1);
 
@@ -124,16 +128,33 @@ describe('HttpRepository against the API', () => {
     })).rejects.toBeInstanceOf(RequestRefusedError);
   });
 
-  it('turns a donor who was taken elsewhere into DonorUnavailableError', async () => {
+  it('asks the server to run a matching round, and it picks and notifies donors', async () => {
     await as('donor', 'd@example.com');
     await auth.signOut();
     await as('recipient', 'r@example.com');
-    const first = await raise('CGH-1');
+    const { id } = await raise('CGH-1');
+    const round = await http.runMatching!(id);
+    expect(round.status).toBe('Awaiting response');
+    expect(round.outcome.selected.length).toBeGreaterThan(0);
+    expect((await http.getRequest(id))?.donors).toHaveLength(round.outcome.selected.length);
+  });
+
+  it('does not let a client choose donors: the server picks them, and a client list is refused', async () => {
+    await as('donor', 'd@example.com');
+    await auth.signOut();
+    await as('recipient', 'r@example.com');
+    const { id } = await raise('CGH-1');
     const pool = await http.getPool('G-8');
     const donor = pool.donors.find((d) => d.available && d.group === 'A+' && d.heldBy === null)!;
-    await http.recordRound({ requestId: first.id, donors: [{ donorId: donor.id, rank: 1, p: 0.5, cost: 0 }], audit });
-    const second = await raise('CGH-2');
-    await expect(http.recordRound({ requestId: second.id, donors: [{ donorId: donor.id, rank: 1, p: 0.5, cost: 0 }], audit })).rejects.toBeInstanceOf(DonorUnavailableError);
+    await expect(http.recordRound({ requestId: id, donors: [{ donorId: donor.id, rank: 1, p: 1, cost: 0 }], audit })).rejects.toThrow(/chosen by the server/);
+    // The raw route is gone, so a hand-made call cannot do it either.
+    const raw = await fetch_('POST', `/v1/requests/${id}/rounds`, { donors: [{ donorId: donor.id, rank: 1, p: 1, cost: 0 }], audit });
+    expect(raw.status).toBe(404);
+    expect((await http.getRequest(id))?.donors).toHaveLength(0);
+    // Someone else's request cannot be matched by a stranger.
+    await auth.signOut();
+    await as('recipient', 'other@example.com');
+    await expect(http.runMatching!(id)).rejects.toThrow();
   });
 
   it('says plainly when the server cannot be reached or refuses', async () => {

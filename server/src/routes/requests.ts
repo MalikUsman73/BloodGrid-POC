@@ -1,6 +1,7 @@
 import type { Hono } from 'hono';
 import type { AppEnv } from '../app';
-import type { NewRequestInput, ReportKind, RoundInput } from '../../../src/data/types';
+import type { NewRequestInput, ReportKind } from '../../../src/data/types';
+import { runRound } from '../../../src/state/rounds';
 import { hashFile, type PatientInput } from '../../../src/workflow';
 import { HttpFailure } from '../errors';
 import { jsonBody, str } from '../http';
@@ -38,9 +39,11 @@ export function requestRoutes(app: Hono<AppEnv>) {
     const { note } = await jsonBody<{ note: unknown }>(c);
     return c.json(await c.var.repo.appealRequest(c.req.param('id'), str(note, 'note')) ?? null);
   });
-  app.post('/requests/:id/rounds', async (c) => {
-    const body = await jsonBody<Omit<RoundInput, 'requestId'>>(c);
-    return c.json(await c.var.repo.recordRound({ ...body, requestId: c.req.param('id') }));
+  // The server picks the donors. A client never sends a list of donors, so nobody can steer who is contacted.
+  app.post('/requests/:id/match', async (c) => {
+    const detail = await c.var.repo.getRequest(c.req.param('id'));
+    if (!detail) throw new HttpFailure(400, 'bad_request', 'That request was not found.');
+    return c.json(await runRound(c.var.repo, detail));
   });
   app.get('/requests/:id/prescription-url', async (c) => c.json({ url: await c.var.repo.prescriptionUrl(c.req.param('id')) }));
 

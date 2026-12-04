@@ -13,6 +13,7 @@ export interface RoundResult {
  * else in between, read the pool again and retry once.
  */
 export async function runRound(repo: Repository, request: RequestDetail): Promise<RoundResult> {
+  if (repo.runMatching) return repo.runMatching(request.id);
   const round = request.round + 1;
   const accepted = request.donors.filter((d) => d.state === 'Accepted' || d.state === 'Donated').length;
   const need = request.units - accepted;
