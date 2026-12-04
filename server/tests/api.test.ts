@@ -280,3 +280,14 @@ describe('hardening', () => {
     expect(big.status).toBe(413);
   });
 });
+
+describe('conversation routes', () => {
+  it('answers 403 to someone who is not on the offer and 401 without a token', async () => {
+    const t = await signUp('recipient', 'r@example.com');
+    expect((await call(t, 'GET', '/v1/conversations/nope/messages')).status).toBe(403);
+    expect((await call(t, 'POST', '/v1/conversations/nope/messages', { body: 'hello' })).status).toBe(403);
+    expect(await (await call(t, 'GET', '/v1/conversations')).json()).toEqual([]);
+    expect((await call(null, 'GET', '/v1/conversations')).status).toBe(401);
+    expect((await call(t, 'POST', '/v1/conversations/nope/messages', { body: 42 })).status).toBe(400);
+  });
+});

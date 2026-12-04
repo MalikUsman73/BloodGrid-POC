@@ -28,6 +28,8 @@ import {
   type BankStaff,
   type Campaign,
   type CampaignResult,
+  type ChatMessage,
+  type ConversationSummary,
   type StockLogRow,
   type AuditRow,
   type BankInput,
@@ -188,6 +190,7 @@ export class LocalRepository implements Repository {
   private bankDonationLog: (BankDonation & { bankId: string })[] = [];
   private campaignLog: (Campaign & { bankId: string })[] = [];
   private inbox = new Map<string, AppNotification[]>();
+  private chat = new Map<string, { id: string; senderId: string; body: string; at: number }[]>();
   /** Set by the auth service, so a role change or suspension reaches the stored demo accounts. */
   onAccountChange: ((userId: string, change: { role?: Role; suspended?: boolean; bankId?: string }) => void) | null = null;
   private user: string | null = null;
@@ -1262,6 +1265,67 @@ export class LocalRepository implements Repository {
   async bankPartners(): Promise<BloodBank[]> {
     const id = this.requireBank();
     return this.banks.filter((b) => b.active && b.id !== id).map((b) => ({ id: b.id, name: b.name, sector: b.sector, kind: b.kind })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // ---------- messaging ----------
+
+  private firstName(userId: string): string {
+    return (this.profiles.get(userId)?.fullName ?? '').split(' ')[0] || 'Someone';
+  }
+
+  /** The two people on an accepted offer. Throws unless the caller is one of them and the donor accepted. */
+  private party(rowId: string) {
+    if (!this.user) throw new Error('Sign in first.');
+    const r = this.requests.find((x) => rowId.startsWith(`${x.id}:`));
+    const row = r?.rows.find((x) => x.id === rowId);
+    const donorUser = row ? this.userOfDonor(row.donorId) : undefined;
+    if (!r || !row || !donorUser || !['Accepted', 'Donated', 'No show'].includes(row.state) || (this.user !== donorUser && this.user !== r.requesterId)) {
+      throw new Error('Your account cannot do this.');
+    }
+    return { r, row, donorUser, seekerUser: r.requesterId };
+  }
+
+  async myConversations(): Promise<ConversationSummary[]> {
+    if (!this.user) throw new Error('Sign in first.');
+    const out: (ConversationSummary & { sort: number })[] = [];
+    for (const r of this.requests) {
+      if (r.archived) continue;
+      for (const row of r.rows) {
+        const donorUser = this.userOfDonor(row.donorId);
+        if (!donorUser || !['Accepted', 'Donated', 'No show'].includes(row.state)) continue;
+        if (this.user !== donorUser && this.user !== r.requesterId) continue;
+        const last = (this.chat.get(row.id) ?? []).at(-1);
+        out.push({
+          id: row.id, requestCode: r.code, otherName: this.firstName(this.user === donorUser ? r.requesterId : donorUser), group: r.recipientGroup,
+          open: row.state === 'Accepted' && r.status !== 'Cancelled', lastMessage: last?.body ?? null,
+          lastAt: last ? new Date(last.at).toISOString() : null, lastMine: last ? last.senderId === this.user : null,
+          sort: last?.at ?? Date.parse(row.respondedAt ?? row.sentAt),
+        });
+      }
+    }
+    return out.sort((a, b) => b.sort - a.sort).map((c) => ({
+      id: c.id, requestCode: c.requestCode, otherName: c.otherName, group: c.group, open: c.open,
+      lastMessage: c.lastMessage, lastAt: c.lastAt, lastMine: c.lastMine,
+    }));
+  }
+
+  async listMessages(requestDonorId: string): Promise<ChatMessage[]> {
+    this.party(requestDonorId);
+    return (this.chat.get(requestDonorId) ?? []).slice(0, 500).map((m) => ({ id: m.id, mine: m.senderId === this.user, body: m.body, createdAt: new Date(m.at).toISOString() }));
+  }
+
+  async sendMessage(requestDonorId: string, body: string) {
+    const { r, row, donorUser, seekerUser } = this.party(requestDonorId);
+    if (row.state !== 'Accepted' || r.status === 'Cancelled') throw new Error('This conversation is closed.');
+    const text = body.trim();
+    if (text.length < 1 || text.length > 500) throw new Error('Write a message of 1 to 500 characters.');
+    const list = this.chat.get(requestDonorId) ?? [];
+    if (list.filter((m) => m.senderId === this.user && m.at > this.clock() - HOUR).length >= 30) throw new Error('You are sending messages too fast. Try again in a while.');
+    list.push({ id: this.nextId('ms'), senderId: this.user as string, body: text, at: this.clock() });
+    this.chat.set(requestDonorId, list);
+    const other = this.user === donorUser ? seekerUser : donorUser;
+    this.notify(other, 'message', `New message from ${this.firstName(this.user as string)}`, text.slice(0, 120),
+      `${other === donorUser ? '/donor' : '/recipient'}/messages/${requestDonorId}`);
   }
 
   // ---------- notifications ----------

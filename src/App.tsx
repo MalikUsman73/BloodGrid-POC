@@ -18,6 +18,7 @@ import { Outreach as BankOutreach } from './screens/bank/Outreach';
 import { Partners as BankPartners } from './screens/bank/Partners';
 import { Stock as BankStock } from './screens/bank/Stock';
 import { Inbox } from './screens/Inbox';
+import { Conversation, Conversations } from './screens/Messages';
 import { Landing } from './screens/public/Landing';
 import { Login } from './screens/public/Login';
 import { Signup } from './screens/public/Signup';
@@ -43,6 +44,7 @@ const BANK_NAV: NavItem[] = [
 
 const DONOR_NAV: NavItem[] = [
   { to: '/donor', label: 'Home', icon: IconHome, end: true },
+  { to: '/donor/messages', label: 'Messages', icon: IconUsers },
   { to: '/donor/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/donor/history', label: 'History', icon: IconList },
   { to: '/donor/profile', label: 'Profile', icon: IconUser },
@@ -52,6 +54,7 @@ const RECIPIENT_NAV: NavItem[] = [
   { to: '/recipient', label: 'Overview', icon: IconHome, end: true },
   { to: '/recipient/new', label: 'New request', icon: IconPlus },
   { to: '/recipient/requests', label: 'Requests', icon: IconList },
+  { to: '/recipient/messages', label: 'Messages', icon: IconUsers },
   { to: '/recipient/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/recipient/patients', label: 'Patients', icon: IconUsers },
   { to: '/recipient/how-it-works', label: 'How it works', icon: IconBook },
@@ -97,6 +100,8 @@ export default function App() {
                   <Route index element={<DonorHome />} />
                   <Route path="history" element={<DonorHistory />} />
                   <Route path="inbox" element={<Inbox />} />
+                  <Route path="messages" element={<Conversations base="/donor" />} />
+                  <Route path="messages/:id" element={<Conversation base="/donor" />} />
                   <Route path="profile" element={<DonorProfile />} />
                 </Route>
               </Route>
@@ -109,6 +114,8 @@ export default function App() {
                   <Route path="requests/:id" element={<RequestDetail />} />
                   <Route path="patients" element={<Patients />} />
                   <Route path="inbox" element={<Inbox />} />
+                  <Route path="messages" element={<Conversations base="/recipient" />} />
+                  <Route path="messages/:id" element={<Conversation base="/recipient" />} />
                   <Route path="how-it-works" element={<HowItWorks />} />
                 </Route>
               </Route>

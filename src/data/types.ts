@@ -394,6 +394,27 @@ export interface AppNotification {
   createdAt: string;
 }
 
+/** A conversation between a seeker and a donor who accepted. Each side sees the other's first name only. */
+export interface ConversationSummary {
+  /** The accepted offer the conversation belongs to. */
+  id: string;
+  requestCode: string;
+  otherName: string;
+  group: BloodGroup;
+  /** False once the donor has donated, did not come, or the request was cancelled: readable, not writable. */
+  open: boolean;
+  lastMessage: string | null;
+  lastAt: string | null;
+  lastMine: boolean | null;
+}
+
+export interface ChatMessage {
+  id: string;
+  mine: boolean;
+  body: string;
+  createdAt: string;
+}
+
 /** The bank's own status for a group: Low at or under its threshold, Empty at zero. */
 export const stockStatus = (row: Pick<BankStockRow, 'units' | 'lowThreshold'>): 'Empty' | 'Low' | 'OK' =>
   row.units === 0 ? 'Empty' : row.units <= row.lowThreshold ? 'Low' : 'OK';
@@ -491,6 +512,11 @@ export interface Repository {
   bankCreateCampaign(input: { group: BloodGroup; sectors: string[]; message: string }): Promise<CampaignResult>;
   /** Other active banks, read only. */
   bankPartners(): Promise<BloodBank[]>;
+
+  // Messaging, once a donor has accepted. Only the donor and the seeker on that offer can read or write.
+  myConversations(): Promise<ConversationSummary[]>;
+  listMessages(requestDonorId: string): Promise<ChatMessage[]>;
+  sendMessage(requestDonorId: string, body: string): Promise<void>;
 
   // Notifications for any signed-in account
   myNotifications(): Promise<AppNotification[]>;

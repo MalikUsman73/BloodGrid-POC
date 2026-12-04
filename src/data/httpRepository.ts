@@ -19,6 +19,8 @@ import {
   type BankStaff,
   type Campaign,
   type CampaignResult,
+  type ChatMessage,
+  type ConversationSummary,
   type StockLogRow,
   type BankInput,
   type DonorOffer,
@@ -243,6 +245,16 @@ export class HttpRepository implements Repository {
   }
   bankPartners(): Promise<BloodBank[]> {
     return this.get('/bank/partners');
+  }
+
+  myConversations(): Promise<ConversationSummary[]> {
+    return this.get('/conversations');
+  }
+  listMessages(requestDonorId: string): Promise<ChatMessage[]> {
+    return this.get(`/conversations/${encodeURIComponent(requestDonorId)}/messages`);
+  }
+  async sendMessage(requestDonorId: string, body: string) {
+    await this.post(`/conversations/${encodeURIComponent(requestDonorId)}/messages`, { body });
   }
 
   myNotifications(): Promise<AppNotification[]> {

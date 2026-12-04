@@ -39,6 +39,14 @@ export function bankRoutes(app: Hono<AppEnv>) {
   });
   app.get('/bank/partners', async (c) => c.json(await c.var.repo.bankPartners()));
 
+  app.get('/conversations', async (c) => c.json(await c.var.repo.myConversations()));
+  app.get('/conversations/:id/messages', async (c) => c.json(await c.var.repo.listMessages(c.req.param('id'))));
+  app.post('/conversations/:id/messages', async (c) => {
+    const { body } = await jsonBody<{ body: unknown }>(c);
+    await c.var.repo.sendMessage(c.req.param('id'), str(body, 'body'));
+    return c.json(null);
+  });
+
   app.get('/notifications', async (c) => c.json(await c.var.repo.myNotifications()));
   app.post('/notifications/read', async (c) => {
     const { id } = await jsonBody<{ id?: unknown }>(c);

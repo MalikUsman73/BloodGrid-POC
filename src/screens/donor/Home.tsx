@@ -125,7 +125,7 @@ export function Home() {
             <div className="card-body" style={{ borderTop: '1px solid var(--border)' }}>
               <Alert tone="info" title="Please go and donate">
                 {going.map((g) => `${g.requestCode} at ${findHospital(g.hospitalId)?.name ?? g.sector}`).join('; ')}. The person who asked confirms
-                your donation afterwards. Donation is always free: if anyone asks you for money, report it from History.
+                your donation afterwards. <Link to="/donor/messages">Message them</Link> to agree a time. Donation is always free: if anyone asks you for money, report it from History.
               </Alert>
             </div>
           )}

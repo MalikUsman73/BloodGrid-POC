@@ -23,6 +23,8 @@ import {
   type BankStaff,
   type Campaign,
   type CampaignResult,
+  type ChatMessage,
+  type ConversationSummary,
   type StockLogRow,
   type AuditRow,
   type BankInput,
@@ -203,7 +205,9 @@ const MESSAGES: Record<string, string> = {
   not_eligible: 'That donor gave blood less than 90 days ago.',
   invalid_message: 'Write the message in 10 to 300 characters.',
   invalid_sector: 'Choose a sector from the list.',
-  rate_limited: 'This bank has sent 5 campaigns today. Try again tomorrow.',
+  rate_limited: 'Too many in a short time. Try again in a while.',
+  conversation_closed: 'This conversation is closed.',
+  invalid_message_length: 'Write a message of 1 to 500 characters.',
 };
 
 function fail(error: PostgrestError | { message: string }): never {
@@ -661,6 +665,20 @@ export class SupabaseRepository implements Repository {
   async bankPartners(): Promise<BloodBank[]> {
     const rows = await this.rpc<{ id: string; name: string; sector: string; kind: BloodBank['kind'] }[]>('bank_partners');
     return rows.map((r) => ({ id: r.id, name: r.name, sector: r.sector, kind: r.kind }));
+  }
+
+  async myConversations(): Promise<ConversationSummary[]> {
+    const rows = await this.rpc<{ id: string; request_code: string; other_name: string; blood_group: BloodGroup; open: boolean; last_message: string | null; last_at: string | null; last_mine: boolean | null }[]>('my_conversations');
+    return rows.map((r) => ({ id: r.id, requestCode: r.request_code, otherName: r.other_name, group: r.blood_group, open: r.open, lastMessage: r.last_message, lastAt: r.last_at, lastMine: r.last_mine }));
+  }
+
+  async listMessages(requestDonorId: string): Promise<ChatMessage[]> {
+    const rows = await this.rpc<{ id: string; mine: boolean; body: string; created_at: string }[]>('list_messages', { p_request_donor: requestDonorId });
+    return rows.map((r) => ({ id: r.id, mine: r.mine, body: r.body, createdAt: r.created_at }));
+  }
+
+  async sendMessage(requestDonorId: string, body: string) {
+    await this.rpc('send_message', { p_request_donor: requestDonorId, p_body: body });
   }
 
   async myNotifications(): Promise<AppNotification[]> {

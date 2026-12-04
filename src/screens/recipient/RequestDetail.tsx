@@ -237,7 +237,7 @@ export function RequestDetail() {
         {detail.urgency === 'Critical' && OPEN.includes(detail.status) && <NearbyBanks sector={detail.sector} />}
         {toConfirm.length > 0 && (
           <Alert tone="info" title="Confirm who came">
-            <span>Enough donors accepted. After each donor has been to the hospital, tell us whether they came, and say thanks if you like.</span>
+            <span>Enough donors accepted. After each donor has been to the hospital, tell us whether they came, and say thanks if you like. You can also <Link to="/recipient/messages">message your donors</Link> to agree a time.</span>
             <ul className="plain-list" style={{ marginTop: 10 }}>
               {toConfirm.map((row) => (
                 <li key={row.id} style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
