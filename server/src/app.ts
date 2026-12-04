@@ -1,10 +1,13 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
 import type { Repository } from '../../src/data/types';
 import { HttpFailure, toApiError } from './errors';
 import { adminRoutes } from './routes/admin';
 import { bankRoutes } from './routes/bank';
 import { donorRoutes } from './routes/donor';
+import { clientAddress, rateLimit } from './ratelimit';
 import { requestRoutes } from './routes/requests';
 import { reviewRoutes } from './routes/review';
 
@@ -19,11 +22,15 @@ export interface Deps {
   /** A repository that acts as that user, so the database's own rules still apply. */
   repoFor(token: string, userId: string): Repository;
   corsOrigins: string[];
+  /** Requests per minute per signed-in user, and per address before sign-in. Default 240 for each. */
+  rateLimitPerMin?: number;
 }
 
 export function createApp(deps: Deps) {
   const app = new Hono<AppEnv>();
 
+  app.use('*', secureHeaders());
+  app.use('*', bodyLimit({ maxSize: 12 * 1024 * 1024, onError: (c) => c.json({ error: { code: 'bad_request', message: 'That upload is too large. Files can be up to 10 MB.' } }, 413) }));
   app.use('*', cors({ origin: deps.corsOrigins, allowHeaders: ['Authorization', 'Content-Type'], allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'], maxAge: 600 }));
   app.onError((err, c) => {
     const { status, body } = toApiError(err);
@@ -34,7 +41,10 @@ export function createApp(deps: Deps) {
 
   app.get('/health', (c) => c.json({ status: 'ok', service: 'bloodgrid-api' }));
 
+  const perMin = deps.rateLimitPerMin ?? 240;
   const v1 = new Hono<AppEnv>();
+  // Before the token is checked, so a flood of bad tokens is limited too.
+  v1.use('*', rateLimit({ max: perMin, key: (c) => `ip:${clientAddress(c)}` }));
   v1.use('*', async (c, next) => {
     const header = c.req.header('Authorization') ?? '';
     const token = /^Bearer (.+)$/.exec(header)?.[1];
@@ -49,6 +59,7 @@ export function createApp(deps: Deps) {
     c.set('repo', deps.repoFor(token, userId));
     await next();
   });
+  v1.use('*', rateLimit({ max: perMin, key: (c) => `user:${c.var.userId}` }));
   requestRoutes(v1);
   donorRoutes(v1);
   reviewRoutes(v1);

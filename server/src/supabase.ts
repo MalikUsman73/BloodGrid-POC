@@ -16,6 +16,7 @@ export function supabaseDeps(config: Config): Deps {
     });
   return {
     corsOrigins: config.corsOrigins,
+    rateLimitPerMin: config.rateLimitPerMin,
     async authenticate(token) {
       const { data, error } = await clientFor(token).auth.getUser(token);
       if (error || !data.user) throw new Error('invalid token');

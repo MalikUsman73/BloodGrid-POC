@@ -240,3 +240,43 @@ describe('blood bank and notification routes', () => {
     expect(after[0].read).toBe(true);
   });
 });
+
+describe('hardening', () => {
+  const limited = () =>
+    createApp({
+      corsOrigins: [],
+      rateLimitPerMin: 3,
+      async authenticate(token) {
+        if (!token.startsWith('t-')) throw new Error('bad token');
+        return { userId: token.slice(2) };
+      },
+      repoFor(_token, userId) {
+        repo.setUser(userId);
+        return repo;
+      },
+    });
+
+  it('answers 429 with Retry-After once a caller passes the limit', async () => {
+    const a = limited();
+    const hit = () => a.request('/v1/notifications', { headers: { Authorization: 'Bearer t-nobody', 'x-forwarded-for': '10.0.0.1' } });
+    for (let i = 0; i < 3; i += 1) expect((await hit()).status).not.toBe(429);
+    const blocked = await hit();
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('retry-after')).toBeTruthy();
+    expect(await blocked.json()).toMatchObject({ error: { code: 'rate_limited' } });
+    // Another address and another user are counted separately.
+    const other = await a.request('/v1/notifications', { headers: { Authorization: 'Bearer t-someone', 'x-forwarded-for': '10.0.0.2' } });
+    expect(other.status).not.toBe(429);
+  });
+
+  it('sets security headers and refuses an oversized body', async () => {
+    const r = await app.request('/health');
+    expect(r.headers.get('x-content-type-options')).toBe('nosniff');
+    const big = await app.request('/v1/patients', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer t-x', 'Content-Type': 'application/json', 'Content-Length': String(20 * 1024 * 1024) },
+      body: 'x'.repeat(100),
+    });
+    expect(big.status).toBe(413);
+  });
+});

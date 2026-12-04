@@ -51,7 +51,7 @@ docker run -p 8787:8787 --env-file server/.env bloodgrid-api
 
 Anything that runs a container or a Node process will do (a small VM, Render, Railway, Fly.io). It keeps no state, so it can run as one instance or several. Check it with `GET /health`.
 
-Before the first deploy, apply the Supabase migrations in `supabase/migrations/`, and set `CORS_ORIGINS` to the address of the web app.
+Step-by-step setup for Railway, Vercel and Supabase is in `docs/DEPLOYMENT.md`. Before the first deploy, apply the Supabase migrations in `supabase/migrations/`, and set `CORS_ORIGINS` to the address of the web app.
 
 ## Endpoints
 
