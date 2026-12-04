@@ -121,6 +121,8 @@ export class LocalAuth implements AuthService {
     if (this.accounts.some((a) => a.email === email)) {
       throw new AuthError('email-taken', 'An account with this email already exists. Sign in instead.');
     }
+    // Staff accounts are never made at sign-up; the database refuses them the same way.
+    if (input.role !== 'donor' && input.role !== 'recipient') throw new AuthError('invalid-details', 'Choose donor or recipient.');
     if (input.role === 'donor' && !input.donor) throw new AuthError('invalid-details', 'Donor details are required.');
     const account: Account = {
       id: crypto.randomUUID(),
