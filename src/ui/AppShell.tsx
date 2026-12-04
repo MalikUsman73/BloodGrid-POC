@@ -1,8 +1,8 @@
-import type { ComponentType, SVGProps } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type ComponentType, type SVGProps } from 'react';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useApp } from '../state/AppContext';
 import { useSession } from '../state/Session';
-import { IconDrop, IconLogout } from './icons';
+import { IconDrop, IconInbox, IconLogout } from './icons';
 
 export interface NavItem {
   to: string;
@@ -23,10 +23,35 @@ export function Brand({ to = '/' }: { to?: string }) {
   );
 }
 
+/** How many notifications are unread. Checked on load and every 30 seconds. */
+function useUnread(enabled: boolean): number {
+  const { repo, ready } = useApp();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled || !ready) return;
+    let live = true;
+    const check = () => repo.myNotifications().then((n) => { if (live) setCount(n.filter((x) => !x.read).length); }).catch(() => undefined);
+    void check();
+    const timer = setInterval(() => void check(), 30_000);
+    return () => { live = false; clearInterval(timer); };
+  }, [enabled, ready, repo]);
+  return count;
+}
+
+function Bell({ to, count }: { to: string; count: number }) {
+  return (
+    <Link className="btn sm" to={to} aria-label={count ? `Notifications, ${count} unread` : 'Notifications'}>
+      <IconInbox />
+      {count > 0 ? count : null}
+    </Link>
+  );
+}
+
 /** The signed-in frame: sidebar on desktop, top bar and bottom tabs on a phone. */
-export function AppShell({ items, roleLabel }: { items: NavItem[]; roleLabel: string }) {
+export function AppShell({ items, roleLabel, inboxTo }: { items: NavItem[]; roleLabel: string; inboxTo?: string }) {
   const { profile, signOut } = useSession();
   const { mode, offlineReason } = useApp();
+  const unread = useUnread(Boolean(inboxTo));
   const navigate = useNavigate();
 
   async function leave() {
@@ -71,6 +96,7 @@ export function AppShell({ items, roleLabel }: { items: NavItem[]; roleLabel: st
       <div className="main">
         <header className="top-bar">
           <span className="top-user">Signed in as <b>{name}</b> · {roleLabel}</span>
+          {inboxTo && <Bell to={inboxTo} count={unread} />}
           <button className="btn sm" onClick={() => void leave()}>
             <IconLogout />
             Sign out
@@ -78,6 +104,7 @@ export function AppShell({ items, roleLabel }: { items: NavItem[]; roleLabel: st
         </header>
         <header className="mobile-bar">
           <Brand />
+          {inboxTo && <Bell to={inboxTo} count={unread} />}
           <button className="mobile-signout" onClick={() => void leave()}>
             <IconLogout />
             Sign out

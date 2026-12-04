@@ -13,7 +13,11 @@ import { Safety as AdminSafety } from './screens/admin/Safety';
 import { Users as AdminUsers } from './screens/admin/Users';
 import { Case as ReviewCaseScreen } from './screens/reviewer/Case';
 import { Queue as ReviewQueue } from './screens/reviewer/Queue';
-import { BankSoon } from './screens/public/BankSoon';
+import { Donations as BankDonations } from './screens/bank/Donations';
+import { Outreach as BankOutreach } from './screens/bank/Outreach';
+import { Partners as BankPartners } from './screens/bank/Partners';
+import { Stock as BankStock } from './screens/bank/Stock';
+import { Inbox } from './screens/Inbox';
 import { Landing } from './screens/public/Landing';
 import { Login } from './screens/public/Login';
 import { Signup } from './screens/public/Signup';
@@ -26,11 +30,20 @@ import { Requests } from './screens/recipient/Requests';
 import { AppProvider, useApp } from './state/AppContext';
 import { SessionProvider, useSession } from './state/Session';
 import { AppShell, type NavItem } from './ui/AppShell';
-import { IconActivity, IconBook, IconBuilding, IconHeart, IconHome, IconList, IconPlus, IconShield, IconUser, IconUsers } from './ui/icons';
+import { IconActivity, IconBook, IconBuilding, IconHeart, IconHome, IconInbox, IconList, IconPlus, IconShield, IconUser, IconUsers } from './ui/icons';
 import { ToastProvider } from './ui/Toast';
+
+const BANK_NAV: NavItem[] = [
+  { to: '/bank', label: 'Stock', icon: IconBuilding, end: true },
+  { to: '/bank/donations', label: 'Donations', icon: IconHeart },
+  { to: '/bank/outreach', label: 'Outreach', icon: IconInbox },
+  { to: '/bank/partners', label: 'Partners', icon: IconUsers },
+  { to: '/bank/inbox', label: 'Notifications', icon: IconActivity },
+];
 
 const DONOR_NAV: NavItem[] = [
   { to: '/donor', label: 'Home', icon: IconHome, end: true },
+  { to: '/donor/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/donor/history', label: 'History', icon: IconList },
   { to: '/donor/profile', label: 'Profile', icon: IconUser },
 ];
@@ -39,6 +52,7 @@ const RECIPIENT_NAV: NavItem[] = [
   { to: '/recipient', label: 'Overview', icon: IconHome, end: true },
   { to: '/recipient/new', label: 'New request', icon: IconPlus },
   { to: '/recipient/requests', label: 'Requests', icon: IconList },
+  { to: '/recipient/inbox', label: 'Notifications', icon: IconInbox },
   { to: '/recipient/patients', label: 'Patients', icon: IconUsers },
   { to: '/recipient/how-it-works', label: 'How it works', icon: IconBook },
 ];
@@ -77,24 +91,35 @@ export default function App() {
               <Route index element={<Landing />} />
               <Route path="login" element={<Login />} />
               <Route path="signup" element={<Signup />} />
-              <Route path="bank" element={<BankSoon />} />
 
               <Route element={<RequireRole role="donor" />}>
-                <Route path="donor" element={<AppShell items={DONOR_NAV} roleLabel="Donor" />}>
+                <Route path="donor" element={<AppShell items={DONOR_NAV} roleLabel="Donor" inboxTo="/donor/inbox" />}>
                   <Route index element={<DonorHome />} />
                   <Route path="history" element={<DonorHistory />} />
+                  <Route path="inbox" element={<Inbox />} />
                   <Route path="profile" element={<DonorProfile />} />
                 </Route>
               </Route>
 
               <Route element={<RequireRole role="recipient" />}>
-                <Route path="recipient" element={<AppShell items={RECIPIENT_NAV} roleLabel="Recipient" />}>
+                <Route path="recipient" element={<AppShell items={RECIPIENT_NAV} roleLabel="Recipient" inboxTo="/recipient/inbox" />}>
                   <Route index element={<Dashboard />} />
                   <Route path="new" element={<NewRequest />} />
                   <Route path="requests" element={<Requests />} />
                   <Route path="requests/:id" element={<RequestDetail />} />
                   <Route path="patients" element={<Patients />} />
+                  <Route path="inbox" element={<Inbox />} />
                   <Route path="how-it-works" element={<HowItWorks />} />
+                </Route>
+              </Route>
+
+              <Route element={<RequireRole role="blood_bank" />}>
+                <Route path="bank" element={<AppShell items={BANK_NAV} roleLabel="Blood bank" inboxTo="/bank/inbox" />}>
+                  <Route index element={<BankStock />} />
+                  <Route path="donations" element={<BankDonations />} />
+                  <Route path="outreach" element={<BankOutreach />} />
+                  <Route path="partners" element={<BankPartners />} />
+                  <Route path="inbox" element={<Inbox />} />
                 </Route>
               </Route>
 

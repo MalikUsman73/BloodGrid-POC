@@ -14,6 +14,7 @@ const roleTone = (r: Role) => (r === 'admin' ? 'brand' : r === 'reviewer' || r =
 
 type Action =
   | { kind: 'role'; user: AdminUser }
+  | { kind: 'bank'; user: AdminUser }
   | { kind: 'flag'; user: AdminUser }
   | { kind: 'suspend'; user: AdminUser };
 
@@ -27,6 +28,9 @@ export function Users() {
   const [role, setRole] = useState<'all' | Role>('all');
   const [action, setAction] = useState<Action | null>(null);
   const [newRole, setNewRole] = useState<StaffRole>('reviewer');
+  const banks = useLoad(() => repo.adminBanks());
+  const staff = useLoad(() => repo.adminBankStaff());
+  const [bankId, setBankId] = useState('');
 
   const rows = useMemo(
     () => (data ?? []).filter((u) => (role === 'all' || u.role === role) && matches(query, u.fullName, u.email, u.donorCode)),
@@ -78,7 +82,8 @@ export function Users() {
                       <td>
                         {!self && (
                           <div className="row-actions">
-                            {u.role !== 'donor' && <Button size="sm" onClick={() => { setNewRole(STAFF_ROLES.find((r) => r !== u.role) ?? 'reviewer'); setAction({ kind: 'role', user: u }); }}>Change role</Button>}
+                            {u.role !== 'donor' && u.role !== 'admin' && <Button size="sm" onClick={() => { setBankId(staff.data?.find((x) => x.userId === u.id)?.bankId ?? banks.data?.[0]?.id ?? ''); setAction({ kind: 'bank', user: u }); }}>{u.role === 'blood_bank' ? 'Change bank' : 'Make bank staff'}</Button>}
+                            {u.role !== 'donor' && <Button size="sm" onClick={() => { setNewRole(STAFF_ROLES.find((r) => r !== u.role && r !== 'blood_bank') ?? 'reviewer'); setAction({ kind: 'role', user: u }); }}>Change role</Button>}
                             <Button size="sm" onClick={() => setAction({ kind: 'flag', user: u })}>{u.flagged ? 'Remove flag' : 'Flag'}</Button>
                             {u.role !== 'admin' && <Button size="sm" variant={u.suspended ? 'secondary' : 'danger'} onClick={() => setAction({ kind: 'suspend', user: u })}>{u.suspended ? 'Restore' : 'Suspend'}</Button>}
                           </div>
@@ -101,7 +106,20 @@ export function Users() {
         >
           <Field label="New role" htmlFor="new-role">
             <Select id="new-role" value={newRole} onChange={(e) => setNewRole(e.target.value as StaffRole)}>
-              {STAFF_ROLES.filter((r) => r !== action.user.role).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+              {STAFF_ROLES.filter((r) => r !== action.user.role && r !== 'blood_bank').map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            </Select>
+          </Field>
+        </NoteDialog>
+      )}
+      {action?.kind === 'bank' && (
+        <NoteDialog
+          title={`${action.user.role === 'blood_bank' ? 'Change the bank for' : 'Make bank staff:'} ${action.user.fullName}`} confirmLabel="Save" onClose={() => setAction(null)}
+          description="Bank staff see and change only their own bank's stock, donations and campaigns."
+          onConfirm={async (note) => { await repo.adminSetBankStaff(action.user.id, bankId, note); await staff.reload(); await done(`${action.user.fullName} is staff of the chosen bank.`); }}
+        >
+          <Field label="Blood bank" htmlFor="staff-bank">
+            <Select id="staff-bank" value={bankId} onChange={(e) => setBankId(e.target.value)}>
+              {banks.data?.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.sector})</option>)}
             </Select>
           </Field>
         </NoteDialog>

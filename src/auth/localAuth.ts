@@ -10,6 +10,10 @@ const REVIEWER_ID = 'demo-reviewer';
 /** The demo administrator. Like the reviewer, never created by sign-up; in the database the project owner sets one up in SQL. */
 export const DEMO_ADMIN = { email: 'admin@bloodgrid.demo', password: 'AdminDemo1!' };
 const ADMIN_ID = 'demo-admin';
+/** The demo blood bank staff account, assigned to a bank in the registry. In the database an administrator assigns staff to a bank. */
+export const DEMO_BANK = { email: 'bank@bloodgrid.demo', password: 'BankDemo1!' };
+const BANK_ID = 'demo-bank';
+const DEMO_BANK_ID = 'BB-CGH';
 const BUILT_IN_SINCE = '2026-01-01T00:00:00.000Z';
 
 interface Account {
@@ -21,6 +25,7 @@ interface Account {
   donor?: SignUpInput['donor'];
   createdAt?: string;
   suspended?: boolean;
+  bankId?: string;
 }
 
 async function hash(text: string): Promise<string> {
@@ -52,15 +57,19 @@ export class LocalAuth implements AuthService {
       }
       repo.registerAccount(a.id, { email: a.email, fullName: a.fullName, role: a.role, createdAt: a.createdAt ?? BUILT_IN_SINCE });
       if (a.suspended) repo.markSuspended(a.id);
+      if (a.bankId) repo.assignBank(a.id, a.bankId);
     }
     repo.registerReviewer(REVIEWER_ID, { email: DEMO_REVIEWER.email, fullName: 'Demo reviewer', createdAt: BUILT_IN_SINCE });
     repo.registerAdmin(ADMIN_ID, { email: DEMO_ADMIN.email, fullName: 'Demo admin', createdAt: BUILT_IN_SINCE });
+    repo.registerAccount(BANK_ID, { email: DEMO_BANK.email, fullName: 'Demo blood bank', role: 'blood_bank', createdAt: BUILT_IN_SINCE });
+    repo.assignBank(BANK_ID, DEMO_BANK_ID);
     // An administrator's role change or suspension is kept with the stored demo account.
     repo.onAccountChange = (id, change) => {
       const a = this.accounts.find((x) => x.id === id);
       if (!a) return;
       if (change.role) a.role = change.role;
       if (change.suspended !== undefined) a.suspended = change.suspended;
+      if (change.bankId) a.bankId = change.bankId;
       this.save();
     };
     const sessionId = this.storage?.getItem(SESSION);
@@ -69,6 +78,7 @@ export class LocalAuth implements AuthService {
 
   private find(id: string | null | undefined): Account | undefined {
     if (id === REVIEWER_ID) return { id: REVIEWER_ID, email: DEMO_REVIEWER.email, role: 'reviewer', fullName: 'Demo reviewer', passwordHash: '' };
+    if (id === BANK_ID) return { id: BANK_ID, email: DEMO_BANK.email, role: 'blood_bank', fullName: 'Demo blood bank', passwordHash: '' };
     if (id === ADMIN_ID) return { id: ADMIN_ID, email: DEMO_ADMIN.email, role: 'admin', fullName: 'Demo admin', passwordHash: '' };
     return this.accounts.find((a) => a.id === id);
   }
@@ -135,6 +145,9 @@ export class LocalAuth implements AuthService {
   async signIn(email: string, password: string): Promise<Profile> {
     if (email.trim().toLowerCase() === DEMO_REVIEWER.email && password === DEMO_REVIEWER.password) {
       return this.start(this.find(REVIEWER_ID) as Account);
+    }
+    if (email.trim().toLowerCase() === DEMO_BANK.email && password === DEMO_BANK.password) {
+      return this.start(this.find(BANK_ID) as Account);
     }
     if (email.trim().toLowerCase() === DEMO_ADMIN.email && password === DEMO_ADMIN.password) {
       return this.start(this.find(ADMIN_ID) as Account);

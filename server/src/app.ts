@@ -3,6 +3,7 @@ import { cors } from 'hono/cors';
 import type { Repository } from '../../src/data/types';
 import { HttpFailure, toApiError } from './errors';
 import { adminRoutes } from './routes/admin';
+import { bankRoutes } from './routes/bank';
 import { donorRoutes } from './routes/donor';
 import { requestRoutes } from './routes/requests';
 import { reviewRoutes } from './routes/review';
@@ -52,6 +53,7 @@ export function createApp(deps: Deps) {
   donorRoutes(v1);
   reviewRoutes(v1);
   adminRoutes(v1);
+  bankRoutes(v1);
   app.route('/v1', v1);
   return app;
 }

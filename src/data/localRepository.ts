@@ -1,4 +1,4 @@
-import { canPreempt, contactSetSize, isCompatible, type BloodGroup, type Donor, type Urgency } from '../engine';
+import { BLOOD_GROUPS, canPreempt, contactSetSize, isCompatible, type BloodGroup, type Donor, type Urgency } from '../engine';
 import { NEAR_DUPLICATE_BITS, compareFields, hammingHex, isPHash, type TypedFields } from '../fraud';
 import {
   CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, isAppealable, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
@@ -22,6 +22,13 @@ import {
   type AdminReport,
   type AdminRequest,
   type AdminUser,
+  type AppNotification,
+  type BankDonation,
+  type BankOverview,
+  type BankStaff,
+  type Campaign,
+  type CampaignResult,
+  type StockLogRow,
   type AuditRow,
   type BankInput,
   type DonorOffer,
@@ -49,6 +56,13 @@ import {
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
+
+/** Bank-scoped log rows carry the bank id for filtering; callers never see it. */
+function dropBank<T extends { bankId: string }>(row: T): Omit<T, 'bankId'> {
+  const copy: Partial<T> = { ...row };
+  delete copy.bankId;
+  return copy as Omit<T, 'bankId'>;
+}
 
 type Held = Omit<DonorRow, 'contactsLast30d'> & {
   heldBy: string | null;
@@ -168,8 +182,14 @@ export class LocalRepository implements Repository {
   private banks: AdminBank[] = BLOOD_BANKS.map((b) => ({ ...b, active: true }));
   private actions: AdminAction[] = [];
   private bankSeq = 1;
+  private bankOf = new Map<string, string>(); // staff user id -> bank id
+  private stock = new Map<string, { units: number; low: number; updatedAt: string | null }>(); // `${bank}|${group}`
+  private stockLog: (StockLogRow & { bankId: string })[] = [];
+  private bankDonationLog: (BankDonation & { bankId: string })[] = [];
+  private campaignLog: (Campaign & { bankId: string })[] = [];
+  private inbox = new Map<string, AppNotification[]>();
   /** Set by the auth service, so a role change or suspension reaches the stored demo accounts. */
-  onAccountChange: ((userId: string, change: { role?: Role; suspended?: boolean }) => void) | null = null;
+  onAccountChange: ((userId: string, change: { role?: Role; suspended?: boolean; bankId?: string }) => void) | null = null;
   private user: string | null = null;
   private seq = 1001;
   private donorSeq = 1001;
@@ -243,6 +263,11 @@ export class LocalRepository implements Repository {
     if (info.role === 'blood_bank') this.bankStaff.add(userId);
   }
 
+  /** Restores a blood bank staff account's bank after a reload, or sets up the demo bank account. */
+  assignBank(userId: string, bankId: string) {
+    if (this.banks.some((b) => b.id === bankId)) this.bankOf.set(userId, bankId);
+  }
+
   /** Accounts the auth service stored as suspended stay suspended after a reload. */
   markSuspended(userId: string) {
     this.suspended.add(userId);
@@ -260,6 +285,50 @@ export class LocalRepository implements Repository {
   private noteAccount(userId: string, role: Role, info?: Omit<LocalAccountInfo, 'role'>) {
     const known = this.profiles.get(userId);
     if (info || known) this.profiles.set(userId, { ...(known ?? (info as Omit<LocalAccountInfo, 'role'>)), ...(info ?? {}), role });
+  }
+
+  private userOfDonor(code: string): string | undefined {
+    for (const [user, c] of this.accounts) if (c === code) return user;
+    return undefined;
+  }
+
+  private notify(userId: string, kind: string, title: string, body: string, link: string | null) {
+    const list = this.inbox.get(userId) ?? [];
+    list.unshift({ id: this.nextId('nt'), kind, title, body, link, read: false, createdAt: this.iso() });
+    this.inbox.set(userId, list.slice(0, 50));
+  }
+
+  /** The bank the signed-in staff account belongs to. */
+  private requireBank(): string {
+    if (this.role() !== 'blood_bank') throw new Error('Your account cannot do this.');
+    const bank = this.bankOf.get(this.user as string);
+    if (!bank) throw new Error('Your account is not assigned to a blood bank yet. Ask an administrator.');
+    return bank;
+  }
+
+  private group(g: string): BloodGroup {
+    if (!BLOOD_GROUPS.includes(g as BloodGroup)) throw new Error('Choose a blood group.');
+    return g as BloodGroup;
+  }
+
+  private stockCell(bank: string, group: BloodGroup) {
+    const key = `${bank}|${group}`;
+    let cell = this.stock.get(key);
+    if (!cell) {
+      cell = { units: 0, low: 5, updatedAt: null };
+      this.stock.set(key, cell);
+    }
+    return cell;
+  }
+
+  private addStock(bank: string, group: BloodGroup, units: number, reason: string) {
+    const cell = this.stockCell(bank, group);
+    const before = cell.units;
+    cell.units = units;
+    cell.updatedAt = this.iso();
+    if (units !== before) {
+      this.stockLog.unshift({ id: this.nextId('sl'), bankId: bank, group, delta: units - before, unitsAfter: units, reason, createdAt: this.iso() });
+    }
   }
 
   // ---------- roles ----------
@@ -563,6 +632,8 @@ export class LocalRepository implements Repository {
       row.heldBy = r.id;
       row.contacts.push(this.clock());
       row.received += 1;
+      const asked = this.userOfDonor(d.donorId);
+      if (asked) this.notify(asked, 'request', 'Someone needs your blood group', `${r.recipientGroup} needed in ${r.sector} (${r.urgency}). Open the app to accept or decline.`, '/donor');
     }
     r.round = round;
     r.k += input.donors.length;
@@ -628,6 +699,7 @@ export class LocalRepository implements Repository {
       if (state === 'Accepted') donor.accepted += 1;
       else this.release(row.donorId, r.id);
     }
+    if (state === 'Accepted') this.notify(r.requesterId, 'accepted', 'A donor accepted your request', `A donor accepted request ${r.code}. Open it to see the details.`, `/recipient/requests/${r.id}`);
     this.refresh(r);
     return r.status;
   }
@@ -921,6 +993,7 @@ export class LocalRepository implements Repository {
     this.reviewers.delete(userId);
     this.admins.delete(userId);
     this.bankStaff.delete(userId);
+    if (role !== 'blood_bank') this.bankOf.delete(userId);
     if (role === 'reviewer') this.reviewers.add(userId);
     if (role === 'admin') this.admins.add(userId);
     if (role === 'blood_bank') this.bankStaff.add(userId);
@@ -1059,5 +1132,147 @@ export class LocalRepository implements Repository {
     const id = existing?.id ?? this.banks[this.banks.length - 1].id;
     this.log(existing ? 'update-bank' : 'add-bank', 'bank', id, { name, sector: input.sector, kind: input.kind, active: input.active });
     return id;
+  }
+
+  // ---------- bank staff ----------
+
+  async adminBankStaff(): Promise<BankStaff[]> {
+    this.requireAdmin();
+    return [...this.profiles.entries()]
+      .filter(([, p]) => p.role === 'blood_bank')
+      .map(([id, p]) => ({ userId: id, email: p.email, fullName: p.fullName, bankId: this.bankOf.get(id) ?? null, suspended: this.suspended.has(id) }))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  async adminSetBankStaff(userId: string, bankId: string, note: string) {
+    this.requireAdmin();
+    const text = this.adminNote(note);
+    if (userId === this.user) throw new Error('You cannot do this to your own account.');
+    if (!this.banks.some((b) => b.id === bankId)) throw new Error('That record no longer exists.');
+    const p = this.profiles.get(userId);
+    if (!p) throw new Error('That record no longer exists.');
+    if (p.role === 'donor') throw new Error('A donor account is tied to a donor record, so its role is not changed here.');
+    if (p.role === 'admin') throw new Error('An administrator account cannot be suspended.');
+    this.reviewers.delete(userId);
+    this.bankStaff.add(userId);
+    this.bankOf.set(userId, bankId);
+    this.profiles.set(userId, { ...p, role: 'blood_bank' });
+    this.onAccountChange?.(userId, { role: 'blood_bank', bankId });
+    this.log('set-bank-staff', 'user', userId, { bank: bankId, from: p.role, note: text });
+  }
+
+  async bankOverview(): Promise<BankOverview> {
+    const id = this.requireBank();
+    const bank = this.banks.find((b) => b.id === id)!;
+    const since = this.clock() - 30 * DAY;
+    return {
+      bank: { id: bank.id, name: bank.name, sector: bank.sector, kind: bank.kind },
+      stock: BLOOD_GROUPS.map((g) => {
+        const c = this.stock.get(`${id}|${g}`);
+        return { group: g, units: c?.units ?? 0, lowThreshold: c?.low ?? 5, updatedAt: c?.updatedAt ?? null };
+      }),
+      donations30d: this.bankDonationLog.filter((d) => d.bankId === id && Date.parse(d.createdAt) > since).reduce((n, d) => n + d.units, 0),
+      campaigns30d: this.campaignLog.filter((c) => c.bankId === id && Date.parse(c.createdAt) > since).length,
+    };
+  }
+
+  async bankStockHistory(group?: BloodGroup): Promise<StockLogRow[]> {
+    const id = this.requireBank();
+    return this.stockLog.filter((l) => l.bankId === id && (!group || l.group === group)).slice(0, 50).map(dropBank);
+  }
+
+  async bankSetStock(group: BloodGroup, units: number, reason = '') {
+    const id = this.requireBank();
+    this.group(group);
+    if (!Number.isInteger(units) || units < 0 || units > 10000) throw new Error('Enter a whole number of units from 0 to 10,000.');
+    const text = reason.trim();
+    if (text.length > 200) throw new Error('Keep the reason to 200 characters.');
+    this.addStock(id, group, units, text || 'Stock count');
+  }
+
+  async bankSetThreshold(group: BloodGroup, threshold: number) {
+    const id = this.requireBank();
+    this.group(group);
+    if (!Number.isInteger(threshold) || threshold < 0 || threshold > 1000) throw new Error('Enter a whole number of units from 0 to 10,000.');
+    this.stockCell(id, group).low = threshold;
+  }
+
+  async bankRecordDonation(input: { donorCode: string; group: BloodGroup; units: number }) {
+    const id = this.requireBank();
+    const group = this.group(input.group);
+    if (!Number.isInteger(input.units) || input.units < 1 || input.units > 2) throw new Error('Enter a whole number of units from 0 to 10,000.');
+    const code = input.donorCode.trim().toUpperCase();
+    if (code) {
+      const d = this.donors.get(code);
+      if (!d) throw new Error('That record no longer exists.');
+      if (d.group !== group) throw new Error('That donor has a different blood group.');
+      if (daysSince(d.lastDonationDate, this.clock()) < 90) throw new Error('That donor gave blood less than 90 days ago.');
+      d.lastDonationDate = this.isoDaysAgo(0);
+      d.daysSinceDonation = 0;
+      const user = this.userOfDonor(code);
+      const bankName = this.banks.find((b) => b.id === id)?.name ?? 'the bank';
+      if (user) this.notify(user, 'donation', 'Thank you for donating', `Your donation at ${bankName} was recorded. You can donate again in 90 days.`, '/donor');
+    }
+    this.bankDonationLog.unshift({
+      id: this.nextId('bd'), bankId: id, donorCode: code || null, group, units: input.units,
+      donatedOn: this.isoDaysAgo(0), createdAt: this.iso(),
+    });
+    this.addStock(id, group, this.stockCell(id, group).units + input.units, `Donation${code ? ` by ${code}` : ' (walk-in)'}`);
+  }
+
+  async bankDonations(): Promise<BankDonation[]> {
+    const id = this.requireBank();
+    return this.bankDonationLog.filter((d) => d.bankId === id).slice(0, 50).map(dropBank);
+  }
+
+  async bankCampaigns(): Promise<Campaign[]> {
+    const id = this.requireBank();
+    return this.campaignLog.filter((c) => c.bankId === id).slice(0, 30).map(dropBank);
+  }
+
+  async bankCreateCampaign(input: { group: BloodGroup; sectors: string[]; message: string }): Promise<CampaignResult> {
+    const id = this.requireBank();
+    const group = this.group(input.group);
+    const message = input.message.trim();
+    if (message.length < 10 || message.length > 300) throw new Error('Write the message in 10 to 300 characters.');
+    if (input.sectors.some((x) => !SECTORS.some((sec) => sec.id === x))) throw new Error('Choose a sector from the list.');
+    const today = this.clock() - DAY;
+    if (this.campaignLog.filter((c) => c.bankId === id && Date.parse(c.createdAt) > today).length >= 5) {
+      throw new Error('This bank has sent 5 campaigns today. Try again tomorrow.');
+    }
+    const bankName = this.banks.find((b) => b.id === id)?.name ?? 'A blood bank';
+    const eligible = [...this.donors.values()].filter(
+      (d) => d.group === group && d.available && !d.heldBy && daysSince(d.lastDonationDate, this.clock()) >= 90
+        && (input.sectors.length === 0 || input.sectors.includes(d.sector)),
+    );
+    const cutoff = this.clock() - 14 * DAY;
+    let audience = 0;
+    for (const d of eligible) {
+      const user = this.userOfDonor(d.code);
+      if (!user) continue;
+      if ((this.inbox.get(user) ?? []).some((n) => n.kind === 'campaign' && Date.parse(n.createdAt) > cutoff)) continue;
+      this.notify(user, 'campaign', `${bankName} needs ${group} donors`, message, '/donor');
+      audience += 1;
+    }
+    const campaign = { id: this.nextId('cp'), bankId: id, group, sectors: [...input.sectors], message, audience, createdAt: this.iso() };
+    this.campaignLog.unshift(campaign);
+    return { id: campaign.id, audience, eligible: eligible.length };
+  }
+
+  async bankPartners(): Promise<BloodBank[]> {
+    const id = this.requireBank();
+    return this.banks.filter((b) => b.active && b.id !== id).map((b) => ({ id: b.id, name: b.name, sector: b.sector, kind: b.kind })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  // ---------- notifications ----------
+
+  async myNotifications(): Promise<AppNotification[]> {
+    if (!this.user) throw new Error('Sign in first.');
+    return [...(this.inbox.get(this.user) ?? [])];
+  }
+
+  async markNotificationsRead(id?: string) {
+    if (!this.user) throw new Error('Sign in first.');
+    for (const n of this.inbox.get(this.user) ?? []) if (!id || n.id === id) n.read = true;
   }
 }

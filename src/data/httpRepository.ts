@@ -1,5 +1,6 @@
 import type { Flag, PatientInput } from '../workflow';
 import type { BloodBank } from '../workflow';
+import type { BloodGroup } from '../engine';
 import {
   DonorUnavailableError,
   RequestRefusedError,
@@ -12,6 +13,13 @@ import {
   type AdminReport,
   type AdminRequest,
   type AdminUser,
+  type AppNotification,
+  type BankDonation,
+  type BankOverview,
+  type BankStaff,
+  type Campaign,
+  type CampaignResult,
+  type StockLogRow,
   type BankInput,
   type DonorOffer,
   type DonorProfile,
@@ -201,6 +209,47 @@ export class HttpRepository implements Repository {
   }
   async adminSaveBank(input: BankInput): Promise<string> {
     return (await this.call<{ id: string }>('PUT', '/admin/banks', input)).id;
+  }
+  adminBankStaff(): Promise<BankStaff[]> {
+    return this.get('/admin/bank-staff');
+  }
+  async adminSetBankStaff(userId: string, bankId: string, note: string) {
+    await this.post(`/admin/users/${encodeURIComponent(userId)}/bank`, { bankId, note });
+  }
+
+  bankOverview(): Promise<BankOverview> {
+    return this.get('/bank/overview');
+  }
+  bankStockHistory(group?: BloodGroup): Promise<StockLogRow[]> {
+    return this.get(`/bank/stock-history${group ? `?group=${encodeURIComponent(group)}` : ''}`);
+  }
+  async bankSetStock(group: BloodGroup, units: number, reason = '') {
+    await this.call('PUT', `/bank/stock/${encodeURIComponent(group)}`, { units, reason });
+  }
+  async bankSetThreshold(group: BloodGroup, threshold: number) {
+    await this.call('PUT', `/bank/threshold/${encodeURIComponent(group)}`, { threshold });
+  }
+  async bankRecordDonation(input: { donorCode: string; group: BloodGroup; units: number }) {
+    await this.post('/bank/donations', input);
+  }
+  bankDonations(): Promise<BankDonation[]> {
+    return this.get('/bank/donations');
+  }
+  bankCampaigns(): Promise<Campaign[]> {
+    return this.get('/bank/campaigns');
+  }
+  bankCreateCampaign(input: { group: BloodGroup; sectors: string[]; message: string }): Promise<CampaignResult> {
+    return this.post('/bank/campaigns', input);
+  }
+  bankPartners(): Promise<BloodBank[]> {
+    return this.get('/bank/partners');
+  }
+
+  myNotifications(): Promise<AppNotification[]> {
+    return this.get('/notifications');
+  }
+  async markNotificationsRead(id?: string) {
+    await this.post('/notifications/read', { id: id ?? null });
   }
 }
 

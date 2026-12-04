@@ -81,11 +81,11 @@ describe('admin overview and lists', () => {
     await openRequest();
     await asAdmin();
     const o = await repo.adminOverview();
-    expect(o.users).toMatchObject({ total: 4, donor: 1, recipient: 1, reviewer: 1, admin: 1, suspended: 0 });
+    expect(o.users).toMatchObject({ total: 5, donor: 1, recipient: 1, bloodBank: 1, reviewer: 1, admin: 1, suspended: 0 });
     expect(o.requests.total).toBe(1);
     expect(o.donors.total).toBeGreaterThan(0);
     const users = await repo.adminUsers();
-    expect(users).toHaveLength(4);
+    expect(users).toHaveLength(5);
     expect(users.find((u) => u.email === 'd@example.com')).toMatchObject({ role: 'donor', donorCode: expect.stringMatching(/^D-/) });
     const [req] = await repo.adminRequests();
     expect(req.requesterName).toBe('Rae Recipient');

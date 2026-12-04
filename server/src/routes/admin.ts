@@ -15,6 +15,7 @@ export function adminRoutes(app: Hono<AppEnv>) {
   get('match-audit', (r) => r.adminMatchAudit());
   get('actions', (r) => r.adminActions());
   get('banks', (r) => r.adminBanks());
+  get('bank-staff', (r) => r.adminBankStaff());
 
   app.post('/admin/users/:id/role', async (c) => {
     const { role, note } = await jsonBody<{ role: unknown; note: unknown }>(c);
@@ -29,6 +30,11 @@ export function adminRoutes(app: Hono<AppEnv>) {
   app.post('/admin/users/:id/suspend', async (c) => {
     const { suspended, note } = await jsonBody<{ suspended: unknown; note: unknown }>(c);
     await c.var.repo.adminSetSuspended(c.req.param('id'), bool(suspended, 'suspended'), str(note, 'note'));
+    return c.json(null);
+  });
+  app.post('/admin/users/:id/bank', async (c) => {
+    const { bankId, note } = await jsonBody<{ bankId: unknown; note: unknown }>(c);
+    await c.var.repo.adminSetBankStaff(c.req.param('id'), str(bankId, 'bankId'), str(note, 'note'));
     return c.json(null);
   });
   app.post('/admin/requests/:id/cancel', async (c) => {

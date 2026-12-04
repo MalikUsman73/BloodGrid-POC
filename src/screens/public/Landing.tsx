@@ -98,11 +98,11 @@ export function Landing() {
                   <Link className="btn sm" to="/login?role=recipient">Sign in</Link>
                 </div>
               </article>
-              <article className="card role-card soon">
+              <article className="card role-card">
                 <span className="ico"><IconBuilding /></span>
-                <h3>Blood banks <span className="badge plain" style={{ marginLeft: 6 }}>Coming soon</span></h3>
-                <p>Stock, demand forecasts and requests between banks. This is the next module and is not open yet.</p>
-                <div className="links"><Link className="btn sm" to="/bank">Learn more</Link></div>
+                <h3>Blood banks</h3>
+                <p>Track stock against your own low-stock levels, record donations, and ask nearby donors to come in when a group runs low.</p>
+                <div className="links"><Link className="btn primary sm" to="/login?role=blood_bank">Sign in</Link></div>
               </article>
             </div>
           </div>
@@ -134,7 +134,7 @@ export function Landing() {
       <footer className="site-footer">
         <div className="wrap">
           <span>BloodGrid · final-year project, pilot with synthetic data. Not for real emergencies.</span>
-          <span><Link to="/bank">Blood banks</Link></span>
+          <span><Link to="/login?role=blood_bank">Blood banks</Link></span>
         </div>
       </footer>
     </div>

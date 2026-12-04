@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { homeFor, ROLE_LABEL } from '../../auth/roles';
 import { AuthError, type Role } from '../../auth/types';
 import { validateEmail } from '../../auth/validation';
-import { DEMO_ADMIN, DEMO_REVIEWER } from '../../auth/localAuth';
+import { DEMO_ADMIN, DEMO_BANK, DEMO_REVIEWER } from '../../auth/localAuth';
 import { useApp } from '../../state/AppContext';
 import { useSession } from '../../state/Session';
 import { Alert, Button, describe, Field, PasswordInput, TextInput } from '../../ui/kit';
@@ -49,7 +49,6 @@ export function Login() {
     }
   }
 
-  const bank = role === 'blood_bank';
   return (
     <AuthLayout>
       <h1>Sign in</h1>
@@ -68,16 +67,11 @@ export function Login() {
             }}
           >
             {ROLE_LABEL[r]}
-            {r === 'blood_bank' && <span className="soon">Soon</span>}
           </button>
         ))}
       </div>
 
-      {bank ? (
-        <Alert tone="info" title="Blood bank accounts are not open yet">
-          The blood bank portal, with stock and request management, is the next module. Donors and recipients can sign in now.
-        </Alert>
-      ) : (
+      {(
         <form onSubmit={(e) => void submit(e)} noValidate>
           {formError && (
             <div style={{ marginBottom: 18 }}>
@@ -96,6 +90,15 @@ export function Login() {
               onChange={(e) => setPassword(e.target.value)} {...describe('password', errors.password)}
             />
           </Field>
+          {role === 'blood_bank' && (
+            <div style={{ marginBottom: 18 }}>
+              <Alert tone="info" title="Blood bank accounts are set up by an administrator">
+                {mode === 'local'
+                  ? `Demo blood bank: ${DEMO_BANK.email} with password ${DEMO_BANK.password}.`
+                  : 'Ask your BloodGrid administrator to assign your account to your blood bank, then sign in here.'}
+              </Alert>
+            </div>
+          )}
           {role === 'reviewer' && (
             <Alert tone="info" title="Reviewers review held requests">
               {mode === 'local'
@@ -117,7 +120,7 @@ export function Login() {
       )}
 
       <p className="auth-foot">
-        New to BloodGrid? <Link to={`/signup?role=${bank || role === 'reviewer' || role === 'admin' ? 'donor' : role}`}>Create an account</Link>
+        New to BloodGrid? <Link to={`/signup?role=${role === 'blood_bank' || role === 'reviewer' || role === 'admin' ? 'donor' : role}`}>Create an account</Link>
       </p>
     </AuthLayout>
   );

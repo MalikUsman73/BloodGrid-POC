@@ -324,6 +324,80 @@ export interface BankInput {
   active: boolean;
 }
 
+/** One blood group in a bank's stock. Plain counts typed in by the bank; not a forecast. */
+export interface BankStockRow {
+  group: BloodGroup;
+  units: number;
+  /** At or below this many units the group shows as low. */
+  lowThreshold: number;
+  updatedAt: string | null;
+}
+
+export interface BankOverview {
+  bank: { id: string; name: string; sector: string; kind: BankKind };
+  stock: BankStockRow[];
+  donations30d: number;
+  campaigns30d: number;
+}
+
+export interface StockLogRow {
+  id: string;
+  group: BloodGroup;
+  delta: number;
+  unitsAfter: number;
+  reason: string;
+  createdAt: string;
+}
+
+export interface BankDonation {
+  id: string;
+  /** Absent for a walk-in donor who is not registered. */
+  donorCode: string | null;
+  group: BloodGroup;
+  units: number;
+  donatedOn: string;
+  createdAt: string;
+}
+
+export interface Campaign {
+  id: string;
+  group: BloodGroup;
+  sectors: string[];
+  message: string;
+  /** How many donors were notified. */
+  audience: number;
+  createdAt: string;
+}
+
+export interface CampaignResult {
+  id: string;
+  audience: number;
+  /** Donors of that group who are available and past the rest period in those sectors, whether or not they have an account. */
+  eligible: number;
+}
+
+export interface BankStaff {
+  userId: string;
+  email: string;
+  fullName: string;
+  bankId: string | null;
+  suspended: boolean;
+}
+
+export interface AppNotification {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  link: string | null;
+  read: boolean;
+  createdAt: string;
+}
+
+/** The bank's own status for a group: Low at or under its threshold, Empty at zero. */
+export const stockStatus = (row: Pick<BankStockRow, 'units' | 'lowThreshold'>): 'Empty' | 'Low' | 'OK' =>
+  row.units === 0 ? 'Empty' : row.units <= row.lowThreshold ? 'Low' : 'OK';
+
 /**
  * Everything the screens read and write. Both implementations enforce the same rules: the in-memory
  * one in TypeScript, the Supabase one in database functions, so the browser can never skip a check.
@@ -397,6 +471,31 @@ export interface Repository {
   adminBanks(): Promise<AdminBank[]>;
   /** Adds a bank, or updates the one with the given id. Returns the bank's id. */
   adminSaveBank(input: BankInput): Promise<string>;
+  adminBankStaff(): Promise<BankStaff[]>;
+  /** Makes an existing non-donor account staff of one bank, or moves them to another. */
+  adminSetBankStaff(userId: string, bankId: string, note: string): Promise<void>;
+
+  // Blood bank staff. Every call below is for blood bank accounts assigned to a bank, and only reaches that bank's data.
+  bankOverview(): Promise<BankOverview>;
+  bankStockHistory(group?: BloodGroup): Promise<StockLogRow[]>;
+  bankSetStock(group: BloodGroup, units: number, reason?: string): Promise<void>;
+  bankSetThreshold(group: BloodGroup, threshold: number): Promise<void>;
+  /**
+   * Records a donation at this bank and adds it to stock. With a donor code the donor must be of that group and past the
+   * 90-day rest period, and their rest period restarts; without one it is a walk-in donor.
+   */
+  bankRecordDonation(input: { donorCode: string; group: BloodGroup; units: number }): Promise<void>;
+  bankDonations(): Promise<BankDonation[]>;
+  bankCampaigns(): Promise<Campaign[]>;
+  /** Notifies available, eligible donors of one group in the chosen sectors (none chosen means every sector). */
+  bankCreateCampaign(input: { group: BloodGroup; sectors: string[]; message: string }): Promise<CampaignResult>;
+  /** Other active banks, read only. */
+  bankPartners(): Promise<BloodBank[]>;
+
+  // Notifications for any signed-in account
+  myNotifications(): Promise<AppNotification[]>;
+  /** Marks one notification read, or all of the caller's when no id is given. */
+  markNotificationsRead(id?: string): Promise<void>;
 }
 
 /** A request that failed the checks. Field errors use the same keys as validateRequest. */

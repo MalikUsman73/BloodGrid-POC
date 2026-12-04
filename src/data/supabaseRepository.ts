@@ -17,6 +17,13 @@ import {
   type AdminReport,
   type AdminRequest,
   type AdminUser,
+  type AppNotification,
+  type BankDonation,
+  type BankOverview,
+  type BankStaff,
+  type Campaign,
+  type CampaignResult,
+  type StockLogRow,
   type AuditRow,
   type BankInput,
   type DonorOffer,
@@ -188,6 +195,15 @@ const MESSAGES: Record<string, string> = {
   invalid_bank_name: 'Give the bank a name of 3 to 80 characters.',
   invalid_bank_kind: 'Choose Government, Non-profit or Hospital.',
   invalid_bank_sector: 'Choose a sector from the list.',
+  no_bank_assigned: 'Your account is not assigned to a blood bank yet. Ask an administrator.',
+  invalid_group: 'Choose a blood group.',
+  invalid_units: 'Enter a whole number of units from 0 to 10,000.',
+  invalid_reason: 'Keep the reason to 200 characters.',
+  group_mismatch: 'That donor has a different blood group.',
+  not_eligible: 'That donor gave blood less than 90 days ago.',
+  invalid_message: 'Write the message in 10 to 300 characters.',
+  invalid_sector: 'Choose a sector from the list.',
+  rate_limited: 'This bank has sent 5 campaigns today. Try again tomorrow.',
 };
 
 function fail(error: PostgrestError | { message: string }): never {
@@ -595,6 +611,65 @@ export class SupabaseRepository implements Repository {
 
   async adminSaveBank(input: BankInput): Promise<string> {
     return this.rpc<string>('admin_save_bank', { p: { id: input.id ?? '', name: input.name, sector: input.sector, kind: input.kind, active: input.active } });
+  }
+
+  async adminBankStaff(): Promise<BankStaff[]> {
+    const rows = await this.rpc<{ user_id: string; email: string; full_name: string; bank_id: string | null; suspended: boolean }[]>('admin_list_bank_staff');
+    return rows.map((r) => ({ userId: r.user_id, email: r.email, fullName: r.full_name, bankId: r.bank_id, suspended: r.suspended }));
+  }
+
+  async adminSetBankStaff(userId: string, bankId: string, note: string) {
+    await this.rpc('admin_set_bank_staff', { p_user: userId, p_bank: bankId, p_note: note });
+  }
+
+  bankOverview(): Promise<BankOverview> {
+    return this.rpc<BankOverview>('bank_overview');
+  }
+
+  async bankStockHistory(group?: BloodGroup): Promise<StockLogRow[]> {
+    const rows = await this.rpc<{ id: string; blood_group: BloodGroup; delta: number; units_after: number; reason: string; created_at: string }[]>(
+      'bank_stock_history', { p_group: group ?? null });
+    return rows.map((r) => ({ id: r.id, group: r.blood_group, delta: r.delta, unitsAfter: r.units_after, reason: r.reason, createdAt: r.created_at }));
+  }
+
+  async bankSetStock(group: BloodGroup, units: number, reason = '') {
+    await this.rpc('bank_set_stock', { p_group: group, p_units: units, p_reason: reason });
+  }
+
+  async bankSetThreshold(group: BloodGroup, threshold: number) {
+    await this.rpc('bank_set_threshold', { p_group: group, p_threshold: threshold });
+  }
+
+  async bankRecordDonation(input: { donorCode: string; group: BloodGroup; units: number }) {
+    await this.rpc('bank_record_donation', { p_donor_code: input.donorCode, p_group: input.group, p_units: input.units });
+  }
+
+  async bankDonations(): Promise<BankDonation[]> {
+    const rows = await this.rpc<{ id: string; donor_code: string | null; blood_group: BloodGroup; units: number; donated_on: string; created_at: string }[]>('bank_list_donations');
+    return rows.map((r) => ({ id: r.id, donorCode: r.donor_code, group: r.blood_group, units: r.units, donatedOn: r.donated_on, createdAt: r.created_at }));
+  }
+
+  async bankCampaigns(): Promise<Campaign[]> {
+    const rows = await this.rpc<{ id: string; blood_group: BloodGroup; sectors: string[]; message: string; audience: number; created_at: string }[]>('bank_list_campaigns');
+    return rows.map((r) => ({ id: r.id, group: r.blood_group, sectors: r.sectors, message: r.message, audience: r.audience, createdAt: r.created_at }));
+  }
+
+  bankCreateCampaign(input: { group: BloodGroup; sectors: string[]; message: string }): Promise<CampaignResult> {
+    return this.rpc<CampaignResult>('bank_create_campaign', { p_group: input.group, p_sectors: input.sectors, p_message: input.message });
+  }
+
+  async bankPartners(): Promise<BloodBank[]> {
+    const rows = await this.rpc<{ id: string; name: string; sector: string; kind: BloodBank['kind'] }[]>('bank_partners');
+    return rows.map((r) => ({ id: r.id, name: r.name, sector: r.sector, kind: r.kind }));
+  }
+
+  async myNotifications(): Promise<AppNotification[]> {
+    const rows = await this.rpc<{ id: string; kind: string; title: string; body: string; link: string | null; read: boolean; created_at: string }[]>('my_notifications');
+    return rows.map((r) => ({ id: r.id, kind: r.kind, title: r.title, body: r.body, link: r.link, read: r.read, createdAt: r.created_at }));
+  }
+
+  async markNotificationsRead(id?: string) {
+    await this.rpc('notifications_mark_read', { p_id: id ?? null });
   }
 
   async prescriptionUrl(requestId: string): Promise<string | null> {

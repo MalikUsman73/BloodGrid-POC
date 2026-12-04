@@ -188,3 +188,55 @@ describe('config', () => {
     });
   });
 });
+
+describe('blood bank and notification routes', () => {
+  const bankToken = async () => {
+    const r = await auth.signIn('bank@bloodgrid.demo', 'BankDemo1!');
+    return `t-${r.id}`;
+  };
+
+  it('keeps bank routes to assigned bank staff', async () => {
+    const t = await signUp('recipient', 'r@example.com');
+    expect((await call(t, 'GET', '/v1/bank/overview')).status).toBe(403);
+    expect((await call(t, 'PUT', '/v1/bank/stock/A%2B', { units: 5 })).status).toBe(403);
+    expect((await call(null, 'GET', '/v1/bank/overview')).status).toBe(401);
+  });
+
+  it('sets stock, records a donation and sends a campaign', async () => {
+    await signUp('donor', 'd@example.com');
+    const t = await bankToken();
+    expect((await call(t, 'PUT', '/v1/bank/stock/A%2B', { units: 7, reason: 'Count' })).status).toBe(200);
+    expect((await call(t, 'PUT', '/v1/bank/threshold/A%2B', { threshold: 3 })).status).toBe(200);
+    const o = (await (await call(t, 'GET', '/v1/bank/overview')).json()) as { stock: { group: string; units: number; lowThreshold: number }[] };
+    expect(o.stock.find((r) => r.group === 'A+')).toMatchObject({ units: 7, lowThreshold: 3 });
+    expect((await call(t, 'POST', '/v1/bank/donations', { donorCode: '', group: 'A+', units: 1 })).status).toBe(200);
+    const donations = (await (await call(t, 'GET', '/v1/bank/donations')).json()) as unknown[];
+    expect(donations).toHaveLength(1);
+    const camp = await call(t, 'POST', '/v1/bank/campaigns', { group: 'A+', sectors: ['G-8'], message: 'We need A+ donors this week' });
+    expect(camp.status).toBe(200);
+    expect(await camp.json()).toMatchObject({ audience: 1 });
+    expect(((await (await call(t, 'GET', '/v1/bank/campaigns')).json()) as unknown[]).length).toBe(1);
+    expect(((await (await call(t, 'GET', '/v1/bank/partners')).json()) as unknown[]).length).toBeGreaterThan(0);
+  });
+
+  it('rejects malformed bodies and out-of-range numbers with a message', async () => {
+    const t = await bankToken();
+    expect((await call(t, 'PUT', '/v1/bank/stock/A%2B', { units: 'lots' })).status).toBe(400);
+    const bad = await call(t, 'PUT', '/v1/bank/stock/A%2B', { units: -4 });
+    expect(bad.status).toBeGreaterThanOrEqual(400);
+    expect(await bad.json()).toMatchObject({ error: { message: expect.stringContaining('whole number') } });
+    expect((await call(t, 'POST', '/v1/bank/campaigns', { group: 'A+', sectors: 'G-8', message: 'We need A+ donors' })).status).toBe(400);
+  });
+
+  it('lists and clears a donor\'s notifications', async () => {
+    const d = await signUp('donor', 'd@example.com');
+    const t = await bankToken();
+    await call(t, 'POST', '/v1/bank/campaigns', { group: 'A+', sectors: [], message: 'We need A+ donors this week' });
+    const list = (await (await call(d, 'GET', '/v1/notifications')).json()) as { id: string; read: boolean }[];
+    expect(list).toHaveLength(1);
+    expect(list[0].read).toBe(false);
+    expect((await call(d, 'POST', '/v1/notifications/read', { id: list[0].id })).status).toBe(200);
+    const after = (await (await call(d, 'GET', '/v1/notifications')).json()) as { read: boolean }[];
+    expect(after[0].read).toBe(true);
+  });
+});
