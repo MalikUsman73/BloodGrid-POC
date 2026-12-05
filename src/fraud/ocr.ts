@@ -1,4 +1,4 @@
-import type { OcrResult } from './extract';
+import { coreRead, type OcrResult } from './extract';
 
 /**
  * Runs OCR in the browser with Tesseract.js, loaded only when a seeker attaches a file. The text
@@ -21,7 +21,14 @@ export class TesseractEngine implements OcrEngine {
         },
       });
       try {
-        const { data } = await worker.recognize(file);
+        let { data } = await worker.recognize(file);
+        // Forms laid out as bordered tables defeat the default page layout detection and read as almost nothing.
+        // When too few of the fields we check came out, read again as one column of text and keep the better read.
+        if (coreRead(data.text) < 3) {
+          await worker.setParameters({ tessedit_pageseg_mode: '4' as never });
+          const again = (await worker.recognize(file)).data;
+          if (coreRead(again.text) > coreRead(data.text)) data = again;
+        }
         return { text: data.text, confidence: data.confidence, engine: 'tesseract.js' };
       } finally {
         await worker.terminate();
