@@ -328,7 +328,7 @@ export function RequestDetail() {
                             {left && <span className="hint" style={{ marginLeft: 8 }}>{left}</span>}
                           </td>
                           <td className="r nowrap" data-label="">
-                            {r.state === 'Sent' && (
+                            {r.state === 'Sent' && repo.source === 'local' && (
                               <span style={{ display: 'inline-flex', gap: 6 }} title="Demo only: answers on behalf of a pool donor who has no account">
                                 <Button size="sm" disabled={pending === r.id} onClick={() => void respond(r.id, 'Accepted')}>Simulate accept</Button>
                                 <Button size="sm" variant="ghost" disabled={pending === r.id} onClick={() => void respond(r.id, 'Declined')}>Decline</Button>

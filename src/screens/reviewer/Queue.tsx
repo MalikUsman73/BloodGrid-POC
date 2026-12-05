@@ -10,7 +10,8 @@ const tone = (s: ReviewCase['status']) => (s === 'Open' ? 'warn' : s === 'Cleare
 
 export function CaseTable({ cases, base }: { cases: ReviewCase[]; base: string }) {
   return (
-    <table className="table">
+    <div className="table-wrap">
+    <table className="cards">
       <thead><tr><th>Request</th><th>Why</th><th>Risk</th><th>Urgency</th><th>Opened</th><th>Status</th></tr></thead>
       <tbody>
         {cases.map((c) => (
@@ -25,6 +26,7 @@ export function CaseTable({ cases, base }: { cases: ReviewCase[]; base: string }
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
