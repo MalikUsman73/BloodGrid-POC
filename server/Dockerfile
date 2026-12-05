@@ -3,6 +3,9 @@
 #   docker run -p 8787:8787 --env-file server/.env bloodgrid-api
 FROM node:22-alpine AS build
 WORKDIR /app
+# The shared code in src/ imports the web app's packages, so install those too.
+COPY package.json package-lock.json ./
+RUN npm ci
 COPY src ./src
 COPY server ./server
 WORKDIR /app/server
