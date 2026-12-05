@@ -1,0 +1,24 @@
+Mean over 10 seeded pools per row. HV is relative to the exact front (1.000 = full coverage); IGD lower is better.
+
+| Pool | k | Exact sets | NSGA-III HV | NSGA-II HV | NSGA-III IGD | NSGA-II IGD | NSGA-III evals | NSGA-II evals | Exact evals |
+|---|---|---|---|---|---|---|---|---|---|
+| 16 | 3 | 90.1 | 1.000 | 1.000 | 0.000 | 0.000 | 539 | 542 | 560 |
+| 18 | 3 | 68.6 | 1.000 | 1.000 | 0.000 | 0.000 | 754 | 758 | 816 |
+| 18 | 4 | 129.7 | 1.000 | 1.000 | 0.000 | 0.000 | 2003 | 2055 | 3060 |
+| 22 | 4 | 137.4 | 1.000 | 1.000 | 0.000 | 0.000 | 3403 | 3576 | 7315 |
+
+Larger pools, tight budget, reference = non-dominated union of long runs (8 pools per row):
+
+| Pool | k | Budget (evals) | NSGA-III HV | NSGA-II HV | NSGA-III IGD | NSGA-II IGD |
+|---|---|---|---|---|---|---|
+| 36 | 5 | 1200 | 0.963 | 0.958 | 0.066 | 0.068 |
+| 48 | 5 | 1800 | 0.975 | 0.971 | 0.056 | 0.056 |
+
+Spearman correlation between objectives over every exact-front set above:
+
+  travel vs recovery: 0.069
+  travel vs fulfilment: 0.125
+  travel vs preservation: -0.126
+  recovery vs fulfilment: -0.032
+  recovery vs preservation: 0.127
+  fulfilment vs preservation: 0.117

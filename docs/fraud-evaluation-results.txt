@@ -1,0 +1,32 @@
+Synthetic prescription evaluation, 400 documents per noise level, fixed seed 2026
+
+1. Field reading under simulated OCR noise (share of fields read exactly right / read but wrong / not read)
+noise | patientNa | mrNumber  | doctorNam | pmdcNumbe | hospitalI | issuedOn  | bloodGrou | unitsPres | honest requests wrongly shown a mismatch
+   0% | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 100/0/0   | 0.0%
+   2% | 81/14/6   | 92/5/3    | 84/14/3   | 95/4/2    | 86/0/14   | 90/1/9    | 92/1/8    | 85/0/15   | 11.3%
+   5% | 57/24/19  | 72/20/9   | 65/26/10  | 85/9/6    | 70/0/31   | 80/1/20   | 83/1/16   | 71/0/29   | 29.0%
+  10% | 29/36/36  | 54/28/18  | 51/32/17  | 71/14/15  | 43/0/57   | 64/3/33   | 71/1/29   | 44/0/57   | 43.8%
+
+2. Typed values that differ from the document (one field changed), clean read
+  bloodGroup       caught 100.0%
+  unitsPrescribed  caught 100.0%
+  pmdcNumber       caught 100.0%
+  issuedOn         caught 100.0%
+
+3. Picture hashes (look-alike if within 3 bits of 64)
+  re-saved at 60% size   recall 97.0%
+  brightness +30         recall 81.3%
+  noise (amplitude 40)   recall 86.0%
+  identical file         recall 100.0%
+  different pages        false positives 1.53% of 3000 pairs
+
+   Threshold sweep (bits): mean recall over the three altered copies / false positives on different pages
+    2 bits: recall 84.3% / false positives 0.25%
+    3 bits: recall 86.7% / false positives 1.00%
+    4 bits: recall 87.7% / false positives 2.75%
+    5 bits: recall 88.7% / false positives 7.50%
+    6 bits: recall 89.3% / false positives 11.00%
+    8 bits: recall 90.4% / false positives 22.00%
+   10 bits: recall 91.1% / false positives 36.50%
+
+Synthetic pages are rectangles of ink on paper, so they carry less detail than real photographs; the figures show how the hash behaves, not what real scans will do.
