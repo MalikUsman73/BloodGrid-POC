@@ -204,12 +204,14 @@ describe('attacks on volume and accounts', () => {
 
   it('15. one doctor’s number used by many different accounts in a day is flagged', async () => {
     const seen: string[][] = [];
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await signUp(`account${i}@example.com`);
       seen.push(await codes(send({ patientId: (await patient({ name: `Person ${i}` })).id })));
     }
+    // A busy consultant signs several requisitions a day, so a few accounts is normal.
     expect(seen[0]).not.toContain('doctor-burst');
-    expect(seen[4]).toContain('doctor-burst');
+    expect(seen[7]).not.toContain('doctor-burst');
+    expect(seen[9]).toContain('doctor-burst');
   });
 
   it('16. an account a reviewer confirmed as fraud cannot raise another request', async () => {

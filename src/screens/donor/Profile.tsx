@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { DEFAULT_CONFIG } from '../../engine';
 import { eligibleOn } from '../../data/dates';
+import { agoText } from '../../lib/labels';
 import { useSession } from '../../state/Session';
 import { Button, GroupChip, PageHeader } from '../../ui/kit';
 import { IconLogout } from '../../ui/icons';
@@ -38,7 +39,7 @@ export function Profile() {
                 <dt>Donor code</dt><dd className="mono">{profile.code}</dd>
                 <dt>Blood group</dt><dd><GroupChip group={profile.group} /></dd>
                 <dt>Sector</dt><dd>{profile.sector}</dd>
-                <dt>Last donation</dt><dd>{profile.lastDonationDate} ({profile.daysSinceDonation} days ago)</dd>
+                <dt>Last donation</dt><dd>{profile.lastDonationDate} ({agoText(profile.daysSinceDonation)})</dd>
                 <dt>Eligible again</dt><dd>{profile.daysSinceDonation >= DEFAULT_CONFIG.cooldownDays ? 'Now' : eligibleOn(profile.lastDonationDate, DEFAULT_CONFIG.cooldownDays)}</dd>
                 <dt>Requests answered yes</dt><dd className="num">{profile.accepted}</dd>
               </dl>

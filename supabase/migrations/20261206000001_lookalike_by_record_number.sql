@@ -1,4 +1,4 @@
--- Look-alike pages are sorted by the medical record number read off the page, not only by the typed details.
+-- Look-alike pages are sorted by the record number read off the page. A doctor needs 8 other accounts in a day to be flagged, since a busy consultant signs many requisitions.
 create or replace function public.submit_request(p jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -165,7 +165,7 @@ begin
   select count(distinct br.requester_id) into v_doctor_accts
     from public.prescriptions pr join public.blood_requests br on br.id = pr.request_id
    where pr.pmdc_number = v_pmdc and br.requester_id <> auth.uid() and br.created_at > now() - interval '24 hours';
-  if v_doctor_accts >= 3 then
+  if v_doctor_accts >= 8 then
     v_flags := v_flags || public.mk_flag('doctor-burst', 'medium',
       format('PMDC number %s was used by %s other accounts in the last 24 hours.', v_pmdc, v_doctor_accts));
   end if;

@@ -31,7 +31,7 @@ export const BURST_LIMIT = 3;
 /** This many earlier requests in 24 hours is no longer a nuisance but an attack: the request is held for review. */
 export const BURST_REVIEW_LIMIT = 5;
 /** One doctor's number used by this many other accounts within 24 hours is suspicious. */
-export const DOCTOR_ACCOUNT_LIMIT = 3;
+export const DOCTOR_ACCOUNT_LIMIT = 8;
 /**
  * A typed value the document contradicts. The blood group and the doctor's number are what a forger most
  * wants to change, so each alone holds the request for review; units and date go ahead as unverified.
