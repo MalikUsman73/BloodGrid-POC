@@ -45,5 +45,12 @@ end $$;
 
 revoke all on function public.push_on_notification() from public, anon, authenticated;
 
+-- The Edge Function checks the shared secret through this, so the secret lives only in the vault.
+create or replace function public.push_secret_ok(candidate text) returns boolean
+language sql security definer set search_path = vault, public
+as $$ select exists (select 1 from vault.decrypted_secrets where name = 'push_shared_secret' and decrypted_secret = candidate) $$;
+revoke all on function public.push_secret_ok(text) from public, anon, authenticated;
+grant execute on function public.push_secret_ok(text) to service_role;
+
 create trigger notifications_push after insert on public.notifications
   for each row execute function public.push_on_notification();

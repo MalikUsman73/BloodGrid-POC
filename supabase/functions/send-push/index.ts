@@ -1,7 +1,7 @@
 // Delivers one notification to every phone the person has signed in on, through Firebase Cloud Messaging.
 // Called by the database trigger push_on_notification. Secrets (set in the project, never in the repo):
-//   PUSH_SHARED_SECRET     same value as the vault entry push_shared_secret
 //   FCM_SERVICE_ACCOUNT    the Firebase service account JSON
+// The caller's x-push-secret header is checked against the vault entry push_shared_secret (push_secret_ok).
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase to every Edge Function.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -31,13 +31,13 @@ async function accessToken(sa: { client_email: string; private_key: string }): P
 }
 
 Deno.serve(async (req) => {
-  const secret = Deno.env.get('PUSH_SHARED_SECRET');
-  if (!secret || req.headers.get('x-push-secret') !== secret) return new Response('forbidden', { status: 403 });
+  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  const { data: ok } = await db.rpc('push_secret_ok', { candidate: req.headers.get('x-push-secret') ?? '' });
+  if (ok !== true) return new Response('forbidden', { status: 403 });
   const n = await req.json() as { user_id: string; title: string; body?: string; link?: string | null };
   const sa = JSON.parse(Deno.env.get('FCM_SERVICE_ACCOUNT') ?? '{}');
   if (!sa.client_email) return new Response('push not configured', { status: 200 });
 
-  const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
   const { data: tokens } = await db.from('device_tokens').select('token').eq('user_id', n.user_id);
   if (!tokens?.length) return new Response('no devices', { status: 200 });
 
