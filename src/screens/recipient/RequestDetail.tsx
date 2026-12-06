@@ -15,6 +15,7 @@ import { NearbyBanks } from '../../ui/NearbyBanks';
 import { SectorMap } from '../../ui/SectorMap';
 import { Alert, Badge, Button, GroupChip, PageHeader, TextInput } from '../../ui/kit';
 import { IconChevron } from '../../ui/icons';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { EmptyState, ErrorState, Loading } from '../../ui/States';
 import { useToast } from '../../ui/Toast';
 import { canEscalate, findDoctor, findHospital, matchConfigFor, MAX_ROUNDS } from '../../workflow';
@@ -32,7 +33,8 @@ export function RequestDetail() {
   const [tab, setTab] = useState<Tab>('donors');
   const [pending, setPending] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<MatchOutcome | null>(() => recallOutcome(id));
-  const [busy, setBusy] = useState<'round' | 'cancel' | 'doc' | 'appeal' | null>(null);
+  const [busy, setBusy] = useState<'round' | 'doc' | 'appeal' | null>(null);
+  const [askCancel, setAskCancel] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [appealText, setAppealText] = useState('');
   const [, setTick] = useState(0);
@@ -104,16 +106,11 @@ export function RequestDetail() {
   }
 
   async function cancel() {
-    if (!detail || !window.confirm('Cancel this request? Donors still being asked are released.')) return;
-    setBusy('cancel');
-    try {
-      await repo.cancelRequest(detail.id);
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not cancel the request.');
-    } finally {
-      setBusy(null);
-    }
+    if (!detail) return;
+    await repo.cancelRequest(detail.id);
+    setAskCancel(false);
+    toast.success('The request is cancelled and any donors are released.');
+    await load();
   }
 
   async function appeal() {
@@ -185,11 +182,25 @@ export function RequestDetail() {
           </>
         }
         actions={
-          OPEN.includes(detail.status) && (
-            <Button variant="ghost" onClick={() => void cancel()} loading={busy === 'cancel'}>Cancel request</Button>
+          (OPEN.includes(detail.status) || (detail.status === 'Confirmed' && donated === 0)) && (
+            <Button variant="ghost" onClick={() => setAskCancel(true)}>Cancel request</Button>
           )
         }
       />
+
+      {askCancel && (
+        <ConfirmDialog
+          title="Cancel this request?"
+          confirmLabel="Cancel request"
+          danger
+          onConfirm={cancel}
+          onClose={() => setAskCancel(false)}
+        >
+          {detail.status === 'Confirmed'
+            ? 'Donors who said yes are told and released, and nobody is expected at the hospital for this request.'
+            : 'Donors still being asked are released and told the request is closed.'}
+        </ConfirmDialog>
+      )}
 
       <div className="stack-sm" style={{ marginBottom: 20 }}>
         {detail.verification === 'Rejected' && (
