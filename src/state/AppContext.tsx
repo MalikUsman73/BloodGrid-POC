@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AuthService } from '../auth/types';
 import type { Repository } from '../data';
 import { createBackend, createLocalBackend, type Backend } from './backend';
@@ -7,6 +8,8 @@ interface AppState {
   repo: Repository;
   auth: AuthService;
   mode: Backend['mode'];
+  /** The Supabase client when connected to the database, otherwise null. */
+  client: SupabaseClient | null;
   /** Set when the database could not be reached and the in-browser demo backend is in use. */
   offlineReason: string | null;
   ready: boolean;
@@ -44,7 +47,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ repo: backend.repo, auth: backend.auth, mode: backend.mode, offlineReason, ready }),
+    () => ({ repo: backend.repo, auth: backend.auth, mode: backend.mode, client: backend.client, offlineReason, ready }),
     [backend, offlineReason, ready],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
