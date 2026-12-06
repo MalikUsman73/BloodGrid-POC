@@ -1,5 +1,7 @@
 \set ON_ERROR_STOP 1
 \set QUIET 1
+-- The seeded demo donors only appear in matching when demo mode is on; these tests rely on them.
+update public.app_settings set value = 'on' where key = 'demo_mode';
 -- Users: two recipients and two donors with accounts.
 insert into auth.users (id, email, raw_user_meta_data) values
   ('11111111-1111-1111-1111-111111111111', 'r@example.com', '{"role":"recipient","full_name":"Rae Recipient"}'),
