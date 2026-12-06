@@ -34,6 +34,7 @@ declare
   v_uses int;
   v_near int;
   v_template int;
+  v_samerec int;
   v_recent int;
   v_doctor_accts int;
   v_score int;
@@ -161,6 +162,21 @@ begin
         'This prescription uses the same form layout as one on another request, but the details differ.', 30);
     end if;
   end if;
+  -- A new photo of a page already used: the same hospital record number and the same date, read off both pages, on
+  -- another account's request. The picture hash can miss a re-photo (angle, light), the printed record number does not.
+  if coalesce(v_near, 0) = 0 then
+    select count(*) into v_samerec
+      from public.prescriptions pr join public.blood_requests br on br.id = pr.request_id
+     where pr.file_hash <> v_hash and (br.requester_id <> auth.uid() or br.patient_id <> v_pt.id)
+       and char_length(regexp_replace(upper(coalesce(v_fields ->> 'mrNumber', '')), '[^A-Z0-9]', '', 'g')) >= 5
+       and regexp_replace(upper(coalesce(pr.reading -> 'fields' ->> 'mrNumber', '')), '[^A-Z0-9]', '', 'g')
+         = regexp_replace(upper(coalesce(v_fields ->> 'mrNumber', '')), '[^A-Z0-9]', '', 'g')
+       and v_fields ->> 'issuedOn' is not null and pr.reading -> 'fields' ->> 'issuedOn' = v_fields ->> 'issuedOn';
+    if v_samerec > 0 then
+      v_flags := v_flags || public.mk_flag('document-lookalike', 'high',
+        'This prescription carries the same hospital record number and date as one already used on another request, though the file is not identical.');
+    end if;
+  end if;
   -- Says nothing about which group is on record, so it cannot be used to read another account's data.
   if exists (select 1 from public.patients where hospital_id = v_pt.hospital_id and mr_number = v_pt.mr_number and blood_group <> v_pt.blood_group) then
     v_flags := v_flags || public.mk_flag('patient-group-conflict', 'high', 'This hospital record number conflicts with a record already on file.');
@@ -214,7 +230,10 @@ begin
               + (case when v_fields ->> 'unitsPrescribed' is null then 1 else 0 end)
               + (case when v_fields ->> 'pmdcNumber' is null then 1 else 0 end)
               + (case when v_fields ->> 'issuedOn' is null then 1 else 0 end);
-    if v_conf < 45 or v_unread >= 3 then
+    if v_rx ->> 'file_type' = 'application/pdf' and v_unread >= 3 then
+      -- PDFs are not read in the browser, so nothing could be cross-checked; this is not the sender's fault.
+      v_flags := v_flags || public.mk_flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.');
+    elsif v_conf < 45 or v_unread >= 3 then
       v_flags := v_flags || public.mk_flag('ocr-unread', 'medium', 'The document was too unclear to check against the details entered. A clearer photo would help.');
     else
       if v_fields ->> 'bloodGroup' is not null and v_fields ->> 'bloodGroup' <> v_rx ->> 'blood_group' then
