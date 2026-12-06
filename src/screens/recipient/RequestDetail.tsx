@@ -159,6 +159,7 @@ export function RequestDetail() {
   const picked: Record<string, number> = {};
   for (const r of detail.donors) picked[r.donor.sector] = (picked[r.donor.sector] ?? 0) + 1;
   const accepted = detail.donors.filter((d) => d.state === 'Accepted' || d.state === 'Donated').length;
+  const donated = detail.donors.filter((d) => d.state === 'Donated').length;
   const toConfirm = detail.status === 'Confirmed' ? detail.donors.filter((d) => d.state === 'Accepted') : [];
   const underReview = detail.verification === 'Review' && detail.status !== 'Cancelled';
   const firstRound = detail.status === 'Awaiting response' && detail.round === 0 && !underReview;
@@ -266,10 +267,10 @@ export function RequestDetail() {
           </Alert>
         )}
         {detail.status === 'Unfilled' && (
-          <Alert tone="warn" title={`Round ${detail.round} ended short`}>
+          <Alert tone="warn" title={donated > 0 ? `${donated} of ${detail.units} ${detail.units === 1 ? 'unit' : 'units'} covered so far` : `Round ${detail.round} ended short`}>
             {wider ? (
               <>
-                <span>Not enough donors accepted in time. The next round searches up to {nextRadius} km and skips everyone already asked.</span>
+                <span>{donated > 0 ? 'More donors are needed for the rest.' : 'Not enough donors accepted in time.'} The next round searches up to {nextRadius} km and skips everyone already asked.</span>
                 <div style={{ marginTop: 10 }}>
                   <Button variant="primary" size="sm" onClick={() => void nextRound()} loading={busy === 'round'}>Search wider</Button>
                 </div>
