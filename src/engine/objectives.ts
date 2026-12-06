@@ -31,7 +31,9 @@ export function buildContext(
   for (const g of Object.keys(counts) as BloodGroup[]) {
     share[g] = (counts[g] ?? 0) / Math.max(1, eligible.length);
   }
-  return { recipientGroup, poolRate: received > 0 ? accepted / received : 0.5, share, risk, config };
+  // Until someone in the pool has said yes there is no evidence of a rate, so use the neutral 0.5. A rate of 0 would
+  // score every donor at 0% and leave the ranking nothing to weigh.
+  return { recipientGroup, poolRate: accepted > 0 ? accepted / received : 0.5, share, risk, config };
 }
 
 /** Shrinkage estimate of a donor's response probability. Donors with no history fall back to the pool rate. */
