@@ -21,7 +21,12 @@ grant select, insert, update, delete on public.device_tokens to authenticated;
 -- Calls the Edge Function for each new notification. The function address and shared secret are read from
 -- the vault (names push_function_url and push_shared_secret); if either is missing nothing happens, so
 -- notifications never fail because of push.
-create extension if not exists pg_net with schema extensions;
+-- pg_net exists on hosted Supabase; a plain Postgres (for example the test database) simply skips push.
+do $$ begin
+  create extension if not exists pg_net with schema extensions;
+exception when others then
+  raise notice 'pg_net is not available; push calls are skipped';
+end $$;
 
 create or replace function public.push_on_notification() returns trigger
 language plpgsql security definer set search_path = public, extensions, vault
@@ -47,8 +52,11 @@ revoke all on function public.push_on_notification() from public, anon, authenti
 
 -- The Edge Function checks the shared secret through this, so the secret lives only in the vault.
 create or replace function public.push_secret_ok(candidate text) returns boolean
-language sql security definer set search_path = vault, public
-as $$ select exists (select 1 from vault.decrypted_secrets where name = 'push_shared_secret' and decrypted_secret = candidate) $$;
+language plpgsql security definer set search_path = vault, public
+as $$
+begin
+  return exists (select 1 from vault.decrypted_secrets where name = 'push_shared_secret' and decrypted_secret = candidate);
+end $$;
 revoke all on function public.push_secret_ok(text) from public, anon, authenticated;
 grant execute on function public.push_secret_ok(text) to service_role;
 
