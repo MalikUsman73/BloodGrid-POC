@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BloodGrid</string>
+    <string name="title_activity_main">BloodGrid</string>
+    <string name="package_name">com.bloodgrid.app</string>
+    <string name="custom_url_scheme">com.bloodgrid.app</string>
+</resources>

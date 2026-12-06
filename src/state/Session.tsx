@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Profile, SignUpInput, SignUpResult } from '../auth/types';
+import { registerPush, unregisterPush } from '../push';
 import { useApp } from './AppContext';
 
 interface SessionState {
@@ -14,7 +15,7 @@ interface SessionState {
 const Ctx = createContext<SessionState | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { auth, ready } = useApp();
+  const { auth, ready, client } = useApp();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -36,6 +37,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [auth, ready]);
 
+  // Inside the phone app, register for push alerts once someone is signed in.
+  const userId = profile?.id;
+  useEffect(() => {
+    if (!client || !userId) return;
+    void registerPush(client, userId, (path) => { window.location.hash = `#${path}`; });
+  }, [client, userId]);
+
   const signIn = useCallback(
     async (email: string, password: string) => {
       const p = await auth.signIn(email, password);
@@ -53,9 +61,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [auth],
   );
   const signOut = useCallback(async () => {
+    if (client && profile) await unregisterPush(client, profile.id);
     await auth.signOut();
     setProfile(null);
-  }, [auth]);
+  }, [auth, client, profile]);
 
   const value = useMemo(() => ({ loading, profile, signIn, signUp, signOut }), [loading, profile, signIn, signUp, signOut]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
