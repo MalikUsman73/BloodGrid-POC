@@ -77,7 +77,7 @@ export function AppShell({ items, roleLabel, inboxTo }: { items: NavItem[]; role
         <div className="sb-foot">
           <div className="sb-mode" title={offlineReason ?? undefined}>
             <i className={mode === 'local' ? 'off' : ''} />
-            {mode === 'supabase' ? 'Connected to Supabase' : 'Demo mode · data stays in this browser'}
+            {mode === 'supabase' ? 'Live data · secure connection' : 'Demo mode · data stays in this browser'}
           </div>
           <div className="user-chip">
             <span className="avatar" aria-hidden="true">{initials(name)}</span>
