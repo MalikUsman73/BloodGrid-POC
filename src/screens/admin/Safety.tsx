@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { ReviewCase } from '../../data';
 import { formatDate } from '../../lib/labels';
@@ -14,13 +13,13 @@ type Tab = 'cases' | 'reports';
 export function Safety() {
   const { repo } = useApp();
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>(params.get('tab') === 'reports' ? 'reports' : 'cases');
+  // The tab lives in the address, so a link, the back button and a refresh all land on the same one.
+  const tab: Tab = params.get('tab') === 'reports' ? 'reports' : 'cases';
   const cases = useLoad<ReviewCase[]>(() => repo.listReviewCases());
   const reports = useLoad(() => repo.adminReports());
   const open = cases.data?.filter((c) => c.status === 'Open').length ?? 0;
 
   const pick = (t: Tab) => {
-    setTab(t);
     setParams(t === 'cases' ? {} : { tab: t }, { replace: true });
   };
   const state = tab === 'cases' ? LoadState({ error: cases.error, data: cases.data, reload: cases.reload }) : LoadState({ error: reports.error, data: reports.data, reload: reports.reload });
