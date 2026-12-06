@@ -152,7 +152,7 @@ describe('document cross-check', () => {
   it('treats a poor read as a request for a clearer photo, never as a mismatch', () => {
     const flags = detectFlags(input({ reading: withFields({ bloodGroup: 'B+' }, 20) }), NO_HISTORY, NOW);
     expect(flags.map((f) => f.code)).toEqual(['ocr-unread']);
-    expect(decide(flags)).toBe('Verified');
+    expect(decide(flags)).toBe('Unverified');
   });
 
   it('treats three unread scored fields the same way', () => {

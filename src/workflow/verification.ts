@@ -38,7 +38,7 @@ export const DOCTOR_ACCOUNT_LIMIT = 8;
  */
 export const MISMATCH_WEIGHT: Record<string, number> = { bloodGroup: 60, pmdcNumber: 60, unitsPrescribed: 40, issuedOn: 30 };
 /** A photo whose OCR was skipped could have been read, so skipping it costs more than a PDF, which is never read in the browser. */
-export const OCR_SKIPPED_IMAGE_WEIGHT = 20;
+export const OCR_SKIPPED_IMAGE_WEIGHT = 25;
 export const MAX_UNITS = 4;
 /** Donors who must report an account's requests for fraud or payment demands before the account is flagged. */
 export const FRAUD_REPORT_LIMIT = 2;
@@ -174,7 +174,7 @@ export const FLAG_WEIGHT: Partial<Record<FlagCode, number>> = {
   'request-burst': 25,
   'doctor-burst': 30,
   'hash-unconfirmed': 25,
-  'ocr-unread': 20,
+  'ocr-unread': 25,
   'stale-prescription': 15,
   'ocr-skipped': 5,
   'many-units': 10,

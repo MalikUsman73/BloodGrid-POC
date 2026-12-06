@@ -1,4 +1,16 @@
--- Look-alike pages are sorted by the record number read off the page. A doctor needs 8 other accounts in a day to be flagged, since a busy consultant signs many requisitions.
+-- Fraud rules tuned after live testing:
+--  * a look-alike page is sorted by the record number read off it, not only by the typed details;
+--  * a doctor needs 8 other accounts in a day to be flagged, since a busy consultant signs many requisitions;
+--  * a photo too unclear to read now counts 25, so donors are told it is unverified instead of seeing it as fully verified.
+create or replace function public.flag_weight(p_code text, p_severity text) returns int
+language sql immutable set search_path = '' as $$
+  select coalesce(
+    (jsonb_build_object('document-reused',100,'document-lookalike',100,'patient-group-conflict',100,'account-flagged',100,
+       'ocr-mismatch',40,'doctor-name-mismatch',30,'unregistered-doctor',30,'hospital-mismatch',25,'request-burst',25,'doctor-burst',30,
+       'hash-unconfirmed',25,'ocr-unread',25,'stale-prescription',15,'ocr-skipped',5,'many-units',10,'doctor-elsewhere',10) ->> p_code)::int,
+    case p_severity when 'high' then 100 when 'medium' then 25 else 10 end);
+$$;
+
 create or replace function public.submit_request(p jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -195,7 +207,7 @@ begin
   if v_reading is null or jsonb_typeof(v_fields) <> 'object' then
     -- A photo could have been read in the browser, so skipping it costs more than a PDF, which is never read there.
     v_flags := v_flags || public.mk_flag('ocr-skipped', 'low', 'The document could not be read automatically, so its contents were not cross-checked.',
-      case when v_rx ->> 'file_type' in ('image/jpeg','image/png') then 20 end);
+      case when v_rx ->> 'file_type' in ('image/jpeg','image/png') then 25 end);
   else
     v_conf := coalesce((v_reading ->> 'confidence')::numeric, 0)::int;
     v_unread := (case when v_fields ->> 'bloodGroup' is null then 1 else 0 end)

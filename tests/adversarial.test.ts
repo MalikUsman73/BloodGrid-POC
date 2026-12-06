@@ -234,7 +234,8 @@ describe('attacks on volume and accounts', () => {
   it('18. a poor-quality photo is asked to be retaken, never treated as fraud', async () => {
     const blur: DocumentReading = { engine: 'test', confidence: 18, fields: { bloodGroup: 'B+' } };
     const r = await send({ patientId: (await patient()).id, type: 'image/png', reading: blur });
-    expect(r.verification).toBe('Verified');
+    // Not fraud, so never refused or held, but donors are told it is unverified.
+    expect(r.verification).toBe('Unverified');
     expect(r.flags.map((f) => f.code)).toEqual(['ocr-unread']);
   });
 });
