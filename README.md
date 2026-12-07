@@ -24,7 +24,7 @@ included for evaluation (`npm run benchmark`, results in `docs/benchmark-results
 ## Running it
 
 ```bash
-npm install
+npm install                  # installs the project's dependencies
 cp .env.example .env.local   # optional: without it the app uses built-in synthetic data
 npm run dev                  # http://localhost:5173
 ```
