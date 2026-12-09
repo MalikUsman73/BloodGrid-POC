@@ -90,6 +90,12 @@ describe('fraud and misuse flags', () => {
     expect(flags).toEqual([expect.objectContaining({ code: 'document-lookalike', severity: 'high' })]);
   });
 
+  it('only notes a shared form layout when the details differ, and never refuses it', () => {
+    const flags = detectFlags(input(), { ...NO_HISTORY, nearTemplateUses: 1 }, NOW);
+    expect(flags).toEqual([expect.objectContaining({ code: 'document-lookalike', severity: 'medium', weight: 30 })]);
+    expect(decide(flags)).toBe('Unverified');
+  });
+
   it('flags a record number seen with another blood group without saying which group', () => {
     const flags = detectFlags(input(), { ...NO_HISTORY, patientGroups: ['A+', 'O-'] }, NOW);
     expect(flags.map((f) => f.code)).toEqual(['patient-group-conflict']);
@@ -146,7 +152,7 @@ describe('document cross-check', () => {
   it('treats a poor read as a request for a clearer photo, never as a mismatch', () => {
     const flags = detectFlags(input({ reading: withFields({ bloodGroup: 'B+' }, 20) }), NO_HISTORY, NOW);
     expect(flags.map((f) => f.code)).toEqual(['ocr-unread']);
-    expect(decide(flags)).toBe('Verified');
+    expect(decide(flags)).toBe('Unverified');
   });
 
   it('treats three unread scored fields the same way', () => {

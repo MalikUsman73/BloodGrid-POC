@@ -55,7 +55,7 @@ set role authenticated;
 do $$ begin
   assert (select count(*) from public.list_messages(current_setting('t.conv')::uuid)) = 1, 'seeker reads';
   assert not (select mine from public.list_messages(current_setting('t.conv')::uuid)), 'not mine';
-  assert (select other_name from public.my_conversations() where id = current_setting('t.conv')::uuid) = 'Eli', 'donor first name only';
+  assert (select other_name from public.my_conversations() where id = current_setting('t.conv')::uuid) ~ '^Eli \(D-[0-9]+\)$', 'donor first name and code only';
   assert (select last_message from public.my_conversations() where id = current_setting('t.conv')::uuid) = 'I can come at 4 pm today.';
 end $$;
 select public.send_message(:'conv', 'Thank you, see you at 4.');

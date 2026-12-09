@@ -4,7 +4,7 @@ import { eligibleOn } from '../../data/dates';
 import { sectorDistanceKm } from '../../data/sectors';
 import { DEFAULT_CONFIG } from '../../engine';
 import type { DonorOffer } from '../../data';
-import { formatDate, plural, timeLeft } from '../../lib/labels';
+import { agoText, formatDate, plural, timeLeft } from '../../lib/labels';
 import { useApp } from '../../state/AppContext';
 import { useSession } from '../../state/Session';
 import { Alert, Badge, Button, GroupChip, PageHeader, Switch, type Tone } from '../../ui/kit';
@@ -147,8 +147,8 @@ export function Home() {
             </div>
             <p style={{ marginTop: 10, color: 'var(--text-2)' }}>
               {eligible
-                ? `You last gave ${profile.daysSinceDonation} days ago and are eligible now.`
-                : `You last gave ${profile.daysSinceDonation} days ago. You are eligible again on ${eligibleOn(profile.lastDonationDate, DEFAULT_CONFIG.cooldownDays)}.`}
+                ? `You last gave ${agoText(profile.daysSinceDonation)} and are eligible now.`
+                : `You last gave ${agoText(profile.daysSinceDonation)}. You are eligible again on ${eligibleOn(profile.lastDonationDate, DEFAULT_CONFIG.cooldownDays)}.`}
             </p>
           </section>
 

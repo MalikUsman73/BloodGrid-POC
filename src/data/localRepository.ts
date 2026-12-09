@@ -3,7 +3,7 @@ import { NEAR_DUPLICATE_BITS, compareFields, hammingHex, isPHash, type TypedFiel
 import {
   CONFIRMED_HOLD_HOURS, FRAUD_REPORT_LIMIT, MAX_ROUNDS, isAppealable, RESPONSE_MINUTES, decide, detectFlags, findHospital, hashFile, matchConfigFor,
   responseDeadline, riskScore, validatePatient, validateRequest,
-  BLOOD_BANKS, type BloodBank, type Flag, type PatientInput, type RequestHistory,
+  BLOOD_BANKS, type BloodBank, type DocumentReading, type Flag, type PatientInput, type PrescriptionInput, type RequestHistory,
 } from '../workflow';
 import type { Role } from '../auth/types';
 import { daysSince } from './dates';
@@ -494,14 +494,32 @@ export class LocalRepository implements Repository {
     return toPatient(p);
   }
 
-  private history(me: string, patient: LocalPatient, hash: string, pHash: string | null, pmdc: string): RequestHistory {
+  /** Earlier requests whose picture looks the same: with the same details (same prescription) and with other details (a template). */
+  private nearCounts(me: string, patient: LocalPatient, hash: string, pHash: string | null, rx: PrescriptionInput, reading: DocumentReading | null) {
+    if (!pHash) return { nearDuplicateUses: 0, nearTemplateUses: 0 };
+    const near = this.requests.filter((r) =>
+      r.prescription.fileHash !== hash && r.prescription.pHash !== null && hammingHex(r.prescription.pHash, pHash) <= NEAR_DUPLICATE_BITS
+      && (r.requesterId !== me || r.patientId !== patient.id));
+    // The record number read off each page decides when both gave one; otherwise the typed details do.
+    const idLike = (v: string | undefined) => (v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null;
+    const mine = idLike(reading?.fields.mrNumber);
+    const verdict = (r: (typeof near)[number]): 'same' | 'other' | 'template' => {
+      const theirs = idLike(r.prescription.reading?.fields.mrNumber);
+      if (mine && theirs) return mine === theirs ? 'same' : 'other';
+      const typedSame = r.prescription.pmdcNumber === rx.pmdcNumber.trim().toUpperCase() && r.prescription.issuedOn === rx.issuedOn
+        && r.prescription.bloodGroup === rx.bloodGroup && r.prescription.unitsPrescribed === rx.unitsPrescribed;
+      return typedSame ? 'same' : 'template';
+    };
+    const kinds = near.map(verdict);
+    const nearDuplicateUses = kinds.filter((k) => k === 'same').length;
+    return { nearDuplicateUses, nearTemplateUses: kinds.filter((k) => k === 'template').length };
+  }
+
+  private history(me: string, patient: LocalPatient, hash: string, pHash: string | null, rx: PrescriptionInput, reading: DocumentReading | null): RequestHistory {
+    const pmdc = rx.pmdcNumber.trim().toUpperCase();
     const now = this.clock();
     return {
-      nearDuplicateUses: pHash
-        ? this.requests.filter((r) =>
-            r.prescription.fileHash !== hash && r.prescription.pHash !== null && hammingHex(r.prescription.pHash, pHash) <= NEAR_DUPLICATE_BITS
-            && (r.requesterId !== me || r.patientId !== patient.id)).length
-        : 0,
+      ...this.nearCounts(me, patient, hash, pHash, rx, reading),
       // A follow-up by the same account for the same patient is not reuse.
       documentUses: this.requests.filter((r) => r.prescription.fileHash === hash && (r.requesterId !== me || r.patientId !== patient.id)).length,
       patientGroups: this.patients
@@ -527,7 +545,7 @@ export class LocalRepository implements Repository {
     }
     const pHash = isPHash(doc.pHash) ? doc.pHash : null;
     const request = { patient, prescription: input.prescription, units: input.units, urgency: input.urgency, reading: input.reading ?? null };
-    const history = this.history(me, patient, doc.hash, pHash, input.prescription.pmdcNumber.trim().toUpperCase());
+    const history = this.history(me, patient, doc.hash, pHash, input.prescription, input.reading ?? null);
     const now = new Date(this.clock());
     const errors = validateRequest(request, history, now);
     if (Object.keys(errors).length > 0) throw new RequestRejectedError(errors);

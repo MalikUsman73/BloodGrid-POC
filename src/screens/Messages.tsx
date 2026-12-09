@@ -18,13 +18,18 @@ export function Conversations({ base }: { base: string }) {
         {data.length === 0 ? (
           <EmptyState title="No conversations yet">A conversation opens when a donor accepts a request.</EmptyState>
         ) : (
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          <ul className="convo-list">
             {data.map((c) => (
-              <li key={c.id} style={{ padding: '14px 20px', borderBottom: '1px solid var(--border, #e5e7eb)' }}>
+              <li key={c.id}>
                 <Link to={`${base}/messages/${c.id}`}>
-                  <b>{c.otherName}</b> · request {c.requestCode} <GroupChip group={c.group} />{!c.open && ' · closed'}
+                  <span className="convo-top">
+                    <b>{c.otherName}</b>
+                    <span className="hint">request {c.requestCode}</span>
+                    <GroupChip group={c.group} />
+                    {!c.open && <span className="hint">closed</span>}
+                  </span>
+                  <span className="convo-last">{c.lastMessage ? `${c.lastMine ? 'You: ' : ''}${c.lastMessage}` : 'No messages yet. Say hello.'}</span>
                 </Link>
-                <div style={{ color: 'var(--muted, #6b7280)' }}>{c.lastMessage ? `${c.lastMine ? 'You: ' : ''}${c.lastMessage}` : 'No messages yet.'}</div>
               </li>
             ))}
           </ul>
@@ -80,12 +85,12 @@ export function Conversation({ base }: { base: string }) {
         actions={<Link className="btn" to={`${base}/messages`}>All messages</Link>}
       />
       <section className="card">
-        <div className="card-body stack" aria-live="polite" style={{ minHeight: 200 }}>
+        <div className="card-body chat" aria-live="polite" role="log" aria-label="Messages">
           {data.length === 0 && <p className="hint">No messages yet. Say hello and agree a time.</p>}
           {data.map((m) => (
-            <div key={m.id} style={{ alignSelf: m.mine ? 'flex-end' : 'flex-start', maxWidth: '80%', background: m.mine ? 'var(--brand-soft, #fde8e8)' : 'var(--surface-2, #f3f4f6)', padding: '8px 12px', borderRadius: 10 }}>
+            <div key={m.id} className={m.mine ? 'bubble mine' : 'bubble'}>
               <div>{m.body}</div>
-              <div style={{ fontSize: 11, opacity: 0.7 }}>{new Date(m.createdAt).toLocaleString()}</div>
+              <time dateTime={m.createdAt}>{new Date(m.createdAt).toLocaleString()}</time>
             </div>
           ))}
           <div ref={bottom} />
@@ -93,8 +98,8 @@ export function Conversation({ base }: { base: string }) {
         {meta && !meta.open ? (
           <div className="card-body"><Alert tone="info" title="This conversation is closed">It stays readable, but no new messages can be sent.</Alert></div>
         ) : (
-          <form className="card-body" onSubmit={(e) => void send(e)} noValidate style={{ display: 'flex', gap: 8 }}>
-            <TextInput aria-label="Message" value={text} maxLength={500} placeholder="Write a message" onChange={(e) => setText(e.target.value)} style={{ flex: 1 }} />
+          <form className="card-body chat-form" onSubmit={(e) => void send(e)} noValidate>
+            <TextInput aria-label="Message" value={text} maxLength={500} placeholder="Write a message" onChange={(e) => setText(e.target.value)} />
             <Button type="submit" variant="primary" loading={busy}>Send</Button>
           </form>
         )}

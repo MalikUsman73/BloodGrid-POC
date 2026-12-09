@@ -1,5 +1,7 @@
 \set ON_ERROR_STOP 1
 \set QUIET 1
+-- The seeded demo donors only appear in matching when demo mode is on; these tests rely on them.
+update public.app_settings set value = 'on' where key = 'demo_mode';
 -- Users: two recipients and two donors with accounts.
 insert into auth.users (id, email, raw_user_meta_data) values
   ('11111111-1111-1111-1111-111111111111', 'r@example.com', '{"role":"recipient","full_name":"Rae Recipient"}'),
@@ -362,10 +364,10 @@ select (:'qres2'::jsonb ->> 'verification') = 'Unverified' and (:'qres2'::jsonb 
 \if :ok \echo one mismatch is unverified \else \echo FAIL expected Unverified with ocr-mismatch :qres2 \quit \endif
 select public.cancel_request((:'qres2'::jsonb ->> 'id')::uuid);
 
--- A poor read is not fraud: it is noted (20, under the unverified line) and asks for a clearer file.
+-- A PDF that could not be read is not fraud and not the sender's fault: it is noted as skipped (5) and stays Verified.
 select pg_temp.mk(:'q3', 1, 'Urgent', 'A+', repeat('6', 64), '10234-P', jsonb_build_object('confidence', 20, 'engine', 'test', 'fields', '{}'::jsonb)) as qres3 \gset
-select (:'qres3'::jsonb ->> 'verification') = 'Verified' and (:'qres3'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-unread' as ok \gset
-\if :ok \echo poor read asks for a clearer file \else \echo FAIL expected ocr-unread :qres3 \quit \endif
+select (:'qres3'::jsonb ->> 'verification') = 'Verified' and (:'qres3'::jsonb -> 'flags' -> 0 ->> 'code') = 'ocr-skipped' as ok \gset
+\if :ok \echo unreadable pdf is skipped \else \echo FAIL expected ocr-skipped :qres3 \quit \endif
 select public.cancel_request((:'qres3'::jsonb ->> 'id')::uuid);
 
 

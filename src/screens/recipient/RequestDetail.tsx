@@ -15,6 +15,7 @@ import { NearbyBanks } from '../../ui/NearbyBanks';
 import { SectorMap } from '../../ui/SectorMap';
 import { Alert, Badge, Button, GroupChip, PageHeader, TextInput } from '../../ui/kit';
 import { IconChevron } from '../../ui/icons';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import { EmptyState, ErrorState, Loading } from '../../ui/States';
 import { useToast } from '../../ui/Toast';
 import { canEscalate, findDoctor, findHospital, matchConfigFor, MAX_ROUNDS } from '../../workflow';
@@ -32,7 +33,8 @@ export function RequestDetail() {
   const [tab, setTab] = useState<Tab>('donors');
   const [pending, setPending] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<MatchOutcome | null>(() => recallOutcome(id));
-  const [busy, setBusy] = useState<'round' | 'cancel' | 'doc' | 'appeal' | null>(null);
+  const [busy, setBusy] = useState<'round' | 'doc' | 'appeal' | null>(null);
+  const [askCancel, setAskCancel] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [appealText, setAppealText] = useState('');
   const [, setTick] = useState(0);
@@ -104,16 +106,11 @@ export function RequestDetail() {
   }
 
   async function cancel() {
-    if (!detail || !window.confirm('Cancel this request? Donors still being asked are released.')) return;
-    setBusy('cancel');
-    try {
-      await repo.cancelRequest(detail.id);
-      await load();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not cancel the request.');
-    } finally {
-      setBusy(null);
-    }
+    if (!detail) return;
+    await repo.cancelRequest(detail.id);
+    setAskCancel(false);
+    toast.success('The request is cancelled and any donors are released.');
+    await load();
   }
 
   async function appeal() {
@@ -159,6 +156,7 @@ export function RequestDetail() {
   const picked: Record<string, number> = {};
   for (const r of detail.donors) picked[r.donor.sector] = (picked[r.donor.sector] ?? 0) + 1;
   const accepted = detail.donors.filter((d) => d.state === 'Accepted' || d.state === 'Donated').length;
+  const donated = detail.donors.filter((d) => d.state === 'Donated').length;
   const toConfirm = detail.status === 'Confirmed' ? detail.donors.filter((d) => d.state === 'Accepted') : [];
   const underReview = detail.verification === 'Review' && detail.status !== 'Cancelled';
   const firstRound = detail.status === 'Awaiting response' && detail.round === 0 && !underReview;
@@ -184,11 +182,25 @@ export function RequestDetail() {
           </>
         }
         actions={
-          OPEN.includes(detail.status) && (
-            <Button variant="ghost" onClick={() => void cancel()} loading={busy === 'cancel'}>Cancel request</Button>
+          (OPEN.includes(detail.status) || (detail.status === 'Confirmed' && donated === 0)) && (
+            <Button variant="ghost" onClick={() => setAskCancel(true)}>Cancel request</Button>
           )
         }
       />
+
+      {askCancel && (
+        <ConfirmDialog
+          title="Cancel this request?"
+          confirmLabel="Cancel request"
+          danger
+          onConfirm={cancel}
+          onClose={() => setAskCancel(false)}
+        >
+          {detail.status === 'Confirmed'
+            ? 'Donors who said yes are told and released, and nobody is expected at the hospital for this request.'
+            : 'Donors still being asked are released and told the request is closed.'}
+        </ConfirmDialog>
+      )}
 
       <div className="stack-sm" style={{ marginBottom: 20 }}>
         {detail.verification === 'Rejected' && (
@@ -266,10 +278,10 @@ export function RequestDetail() {
           </Alert>
         )}
         {detail.status === 'Unfilled' && (
-          <Alert tone="warn" title={`Round ${detail.round} ended short`}>
+          <Alert tone="warn" title={donated > 0 ? `${donated} of ${detail.units} ${detail.units === 1 ? 'unit' : 'units'} covered so far` : `Round ${detail.round} ended short`}>
             {wider ? (
               <>
-                <span>Not enough donors accepted in time. The next round searches up to {nextRadius} km and skips everyone already asked.</span>
+                <span>{donated > 0 ? 'More donors are needed for the rest.' : 'Not enough donors accepted in time.'} The next round searches up to {nextRadius} km and skips everyone already asked.</span>
                 <div style={{ marginTop: 10 }}>
                   <Button variant="primary" size="sm" onClick={() => void nextRound()} loading={busy === 'round'}>Search wider</Button>
                 </div>
@@ -328,7 +340,7 @@ export function RequestDetail() {
                             {left && <span className="hint" style={{ marginLeft: 8 }}>{left}</span>}
                           </td>
                           <td className="r nowrap" data-label="">
-                            {r.state === 'Sent' && (
+                            {r.state === 'Sent' && repo.source === 'local' && (
                               <span style={{ display: 'inline-flex', gap: 6 }} title="Demo only: answers on behalf of a pool donor who has no account">
                                 <Button size="sm" disabled={pending === r.id} onClick={() => void respond(r.id, 'Accepted')}>Simulate accept</Button>
                                 <Button size="sm" variant="ghost" disabled={pending === r.id} onClick={() => void respond(r.id, 'Declined')}>Decline</Button>

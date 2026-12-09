@@ -500,6 +500,23 @@ describe('document fingerprints and review', () => {
     expect(ok.flags.map((f) => f.code)).not.toContain('document-lookalike');
   });
 
+  it('tells two pages on the same form apart by the record number read off each, and still refuses the same page', async () => {
+    const withMr = (mrNumber: string): DocumentReading => ({
+      engine: 'test', confidence: 90, fields: { bloodGroup: 'A+', unitsPrescribed: 1, pmdcNumber: '10234-P', issuedOn: today(), mrNumber },
+    });
+    await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0', reading: withMr('CGH-5001') });
+    await auth.signOut();
+    await auth.signUp({ role: 'recipient', email: 'second@example.com', password: 'secret123', fullName: 'Second Person' });
+    // Same doctor, date, group and units on a similar-looking page, but a different record number: another document.
+    const other = await submit({ patientId: (await patient({ fullName: 'Bilal Khan' })).id, pHash: 'f0f0f0f0f0f0f0f1', reading: withMr('CGH-5002') });
+    expect(other.verification).not.toBe('Rejected');
+    // The same record number on a similar page is the same document, whatever was typed.
+    await auth.signOut();
+    await auth.signUp({ role: 'recipient', email: 'third@example.com', password: 'secret123', fullName: 'Third Person' });
+    const same = await submit({ patientId: (await patient({ fullName: 'Sara Ali' })).id, pHash: 'f0f0f0f0f0f0f0f2', reading: withMr('CGH-5001') });
+    expect(same.verification).toBe('Rejected');
+  });
+
   it('lets the seeker appeal a look-alike rejection once; a reviewer clears or refuses it', async () => {
     await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f0' });
     const rej = await submit({ patientId: (await patient()).id, pHash: 'f0f0f0f0f0f0f0f3' });

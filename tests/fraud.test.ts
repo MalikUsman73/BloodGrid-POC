@@ -94,6 +94,14 @@ PMDC No: 10234-P`;
     });
   });
 
+  it('reads a form laid out as a table, where labels and values have no colon between them', () => {
+    const table = 'WEST MEDICAL CENTRE — BLOOD REQUISITION FORM\nPatient name Fatima Noor\nMR number WMC-8102\nDate 04/12/2026\nBlood group O+\nUnits required 1\nConsultant Dr. Kamran Shah\nPMDC registration 15562-B';
+    expect(extractFields(table)).toEqual({
+      patientName: 'Fatima Noor', mrNumber: 'WMC-8102', doctorName: 'Dr. Kamran Shah', pmdcNumber: '15562-B',
+      hospitalId: 'H-WMC', issuedOn: '2026-12-04', bloodGroup: 'O+', unitsPrescribed: 1,
+    });
+  });
+
   it('reads dates in the forms prescriptions use, and refuses impossible ones', () => {
     expect(parseDate('Date: 05-11-2026')).toBe('2026-11-05');
     expect(parseDate('Dated 2026-11-05')).toBe('2026-11-05');

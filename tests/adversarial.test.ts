@@ -204,12 +204,14 @@ describe('attacks on volume and accounts', () => {
 
   it('15. one doctor’s number used by many different accounts in a day is flagged', async () => {
     const seen: string[][] = [];
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 10; i += 1) {
       await signUp(`account${i}@example.com`);
       seen.push(await codes(send({ patientId: (await patient({ name: `Person ${i}` })).id })));
     }
+    // A busy consultant signs several requisitions a day, so a few accounts is normal.
     expect(seen[0]).not.toContain('doctor-burst');
-    expect(seen[4]).toContain('doctor-burst');
+    expect(seen[7]).not.toContain('doctor-burst');
+    expect(seen[9]).toContain('doctor-burst');
   });
 
   it('16. an account a reviewer confirmed as fraud cannot raise another request', async () => {
@@ -232,7 +234,8 @@ describe('attacks on volume and accounts', () => {
   it('18. a poor-quality photo is asked to be retaken, never treated as fraud', async () => {
     const blur: DocumentReading = { engine: 'test', confidence: 18, fields: { bloodGroup: 'B+' } };
     const r = await send({ patientId: (await patient()).id, type: 'image/png', reading: blur });
-    expect(r.verification).toBe('Verified');
+    // Not fraud, so never refused or held, but donors are told it is unverified.
+    expect(r.verification).toBe('Unverified');
     expect(r.flags.map((f) => f.code)).toEqual(['ocr-unread']);
   });
 });

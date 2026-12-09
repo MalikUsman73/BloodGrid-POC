@@ -80,8 +80,12 @@ export function parseBloodGroup(text: string): BloodGroup | undefined {
     const g = `${m[1].toUpperCase()}${sign}`;
     return (BLOOD_GROUPS as readonly string[]).includes(g) ? (g as BloodGroup) : undefined;
   };
-  const label = /blood\s*(?:group|type)?\s*[:.-]?\s*([^\n]{0,24})/i.exec(text);
-  return (label && find(label[1])) || undefined;
+  // Every "blood ..." label is tried: a form titled "Blood requisition form" must not hide the "Blood group" line.
+  for (const label of text.matchAll(/blood\s*(?:group|type)?\s*[:.|-]?\s*([^\n]{0,24})/gi)) {
+    const g = find(label[1]);
+    if (g) return g;
+  }
+  return undefined;
 }
 
 export function parsePmdc(text: string): string | undefined {
@@ -92,7 +96,7 @@ export function parsePmdc(text: string): string | undefined {
 }
 
 export function parseUnits(text: string): number | undefined {
-  const label = /(?:units?|bags?|pints?)\s*(?:required|needed|prescribed|of blood)?\s*[:.-]\s*(\d{1,2})\b/i.exec(text);
+  const label = /(?:units?|bags?|pints?)\s*(?:required|needed|prescribed|of blood)?\s*[:.|-]?\s*(\d{1,2})\b/i.exec(text);
   if (label) return +label[1];
   const m = /\b(\d{1,2})\s*(?:units?|bags?|pints?)\b/i.exec(text);
   return m ? +m[1] : undefined;
@@ -104,12 +108,13 @@ export function parseDoctor(text: string): string | undefined {
 }
 
 function after(text: string, labels: string): string | undefined {
-  const m = new RegExp(`(?:${labels})\\s*[:.-]\\s*([^\\n]{2,60})`, 'i').exec(text);
+  // The separator is optional: forms laid out as tables read as "Patient name Fatima Noor" with no colon.
+  const m = new RegExp(`(?:${labels})\\s*[:.|-]?\\s*([^\\n]{2,60})`, 'i').exec(text);
   return m ? m[1].trim() : undefined;
 }
 
 export function parsePatient(text: string): string | undefined {
-  const v = after(text, 'patient(?:\\s*name)?|name\\s*of\\s*patient');
+  const v = after(text, 'name\\s*of\\s*patient|patient(?:\\s*name)?');
   // OCR often reads the gap before "Age" as stray marks (~~, |), so trailing non-letters are dropped too.
   return v?.replace(/\b(?:age|sex|mr|mrn|reg|gender|date)\b.*$/i, '').replace(/[^A-Za-z.'’)]+$/, '').trim() || undefined;
 }
@@ -148,3 +153,10 @@ export function extractFields(text: string): ExtractedFields {
   set('unitsPrescribed', parseUnits(text));
   return out;
 }
+
+/** How many of the fields a check depends on were read. A poor layout read is retried with another mode. */
+export const CORE_KEYS: ExtractedKey[] = ['bloodGroup', 'unitsPrescribed', 'pmdcNumber', 'issuedOn'];
+export const coreRead = (text: string): number => {
+  const f = extractFields(text);
+  return CORE_KEYS.filter((k) => f[k] !== undefined).length;
+};

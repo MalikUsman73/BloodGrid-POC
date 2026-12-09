@@ -25,6 +25,15 @@ describe('pool context', () => {
   });
 });
 
+describe('a pool that has been asked but never said yes', () => {
+  it('uses 0.5, not 0, so donors are still ranked on a real probability', () => {
+    const asked = [donor({ id: 'x', accepted: 0, received: 5 }), donor({ id: 'y', accepted: 0, received: 2 })];
+    const c2 = buildContext(asked, 'O+', DEFAULT_CONFIG);
+    expect(c2.poolRate).toBe(0.5);
+    expect(responseProbability(asked[0], c2)).toBeGreaterThan(0);
+  });
+});
+
 describe('response probability (shrinkage)', () => {
   it('shrinks a donor with history toward the pool rate', () => {
     // (6 + 5 x 0.55) / (10 + 5) = 8.75 / 15

@@ -31,14 +31,14 @@ export const BURST_LIMIT = 3;
 /** This many earlier requests in 24 hours is no longer a nuisance but an attack: the request is held for review. */
 export const BURST_REVIEW_LIMIT = 5;
 /** One doctor's number used by this many other accounts within 24 hours is suspicious. */
-export const DOCTOR_ACCOUNT_LIMIT = 3;
+export const DOCTOR_ACCOUNT_LIMIT = 8;
 /**
  * A typed value the document contradicts. The blood group and the doctor's number are what a forger most
  * wants to change, so each alone holds the request for review; units and date go ahead as unverified.
  */
 export const MISMATCH_WEIGHT: Record<string, number> = { bloodGroup: 60, pmdcNumber: 60, unitsPrescribed: 40, issuedOn: 30 };
 /** A photo whose OCR was skipped could have been read, so skipping it costs more than a PDF, which is never read in the browser. */
-export const OCR_SKIPPED_IMAGE_WEIGHT = 20;
+export const OCR_SKIPPED_IMAGE_WEIGHT = 25;
 export const MAX_UNITS = 4;
 /** Donors who must report an account's requests for fraud or payment demands before the account is flagged. */
 export const FRAUD_REPORT_LIMIT = 2;
@@ -103,6 +103,11 @@ export interface RequestHistory {
    * not byte-identical: a photo, screenshot or re-save of the same page. Counted like documentUses.
    */
   nearDuplicateUses?: number;
+  /**
+   * Like nearDuplicateUses, but the earlier request has different details (doctor, date, group or units): a shared form
+   * layout rather than the same prescription. It is noted, not refused.
+   */
+  nearTemplateUses?: number;
   /** Blood groups recorded earlier for the same medical record number at the same hospital, by anyone. */
   patientGroups: BloodGroup[];
   /** Requests this account raised in the last 24 hours. */
@@ -169,7 +174,7 @@ export const FLAG_WEIGHT: Partial<Record<FlagCode, number>> = {
   'request-burst': 25,
   'doctor-burst': 30,
   'hash-unconfirmed': 25,
-  'ocr-unread': 20,
+  'ocr-unread': 25,
   'stale-prescription': 15,
   'ocr-skipped': 5,
   'many-units': 10,
@@ -265,6 +270,9 @@ export function detectFlags(input: RequestInput, history: RequestHistory = NO_HI
   if ((history.nearDuplicateUses ?? 0) > 0) {
     flags.push(flag('document-lookalike', 'high',
       'This prescription looks like one already used on another request, though the file is not identical.'));
+  } else if ((history.nearTemplateUses ?? 0) > 0) {
+    flags.push(flag('document-lookalike', 'medium',
+      'This prescription uses the same form layout as one on another request, but the details differ.', 30));
   }
   if (history.patientGroups.some((g) => g !== p.bloodGroup)) {
     // Deliberately says nothing about which group is on record, so it cannot be used to read another account's data.
